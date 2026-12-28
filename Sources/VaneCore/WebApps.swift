@@ -94,10 +94,12 @@ public enum WebAppRules {
     /// that is asked to sign the user in (OAuth, SAML) or to send them back here.
     public static func signsIn(_ url: URL, scope: URL, redirectedFrom link: URL? = nil) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-        if let link, let home = scope.host?.lowercased(), !names(link, host, besides: home) {
+        let site = [registrableDomain(scope.host?.lowercased() ?? "")]
+        if let link, inScope(link, scope: scope), !names(link, host, site: site) {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             if query.contains(where: {
-                ["client_id", "SAMLRequest"].contains($0.name) || $0.value.flatMap { URL(string: $0) }?.host?.lowercased() == home
+                ["client_id", "SAMLRequest"].contains($0.name)
+                    || cookieMatches($0.value.flatMap { URL(string: $0) }?.host ?? "", domains: site)
             }) { return true }
         }
         guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." })
@@ -106,11 +108,24 @@ public enum WebAppRules {
     }
 
     /// Whether a link itself says where it goes on to (`/redirect?q=https://…`), which whoever
-    /// wrote it chose, not the app's site.
-    private static func names(_ link: URL, _ host: String, besides home: String) -> Bool {
+    /// wrote it chose, not the app's `site`.
+    private static func names(_ link: URL, _ host: String, site: [String]) -> Bool {
         var text = link.absoluteString.lowercased()
         for _ in 0..<2 { text = text.removingPercentEncoding ?? text }
-        return text.contains(host) || text.replacingOccurrences(of: "//" + home, with: "").contains("//")
+        var rest = ""
+        for part in text.components(separatedBy: "//").dropFirst() {
+            let named = part.prefix { !"/?#&:".contains($0) }
+            guard cookieMatches(String(named), domains: site) else { return true }
+            rest += part.dropFirst(named.count)
+        }
+        return rest.contains(host)
+    }
+
+    /// The app's own `link` once a server sent it on to `url`: nil on its way to where the site
+    /// signs in. Once it is at another site, that address instead, so nothing counts as a sign-in.
+    public static func ownLink(_ link: URL, sentTo url: URL, scope: URL) -> URL? {
+        if signsIn(url, scope: scope, redirectedFrom: link) { return nil }
+        return cookieMatches(url.host ?? "", domains: [registrableDomain(scope.host?.lowercased() ?? "")]) ? link : url
     }
 
     /// A link the app follows itself: into its scope, or to where the site signs in. On a page

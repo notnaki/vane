@@ -154,6 +154,14 @@ final class WebAppRulesTests: XCTestCase {
                               ("https://linear.app/go?to=site.example", false), ("https://linear.app/go?to=https%253A%252F%252Fother.example", false)] {
             XCTAssertEqual(WebAppRules.signsIn(u("https://site.example/?client_id=1"), scope: u("https://linear.app/"), redirectedFrom: u(from)), stays, from)
         }
+        // The app's own host has the sign-in's in it, and its link the way back.
+        let gist = u("https://gist.github.com/"), signIn = u("https://github.com/login/oauth/authorize?client_id=1")
+        XCTAssertNil(WebAppRules.ownLink(u("https://gist.github.com/auth?to=https://www.github.com/x"), sentTo: signIn, scope: gist))
+        // Through another host of the site, and through a stranger's.
+        for (hop, signsIn) in [("https://www.linear.app/sso", true), ("https://evil.example/r", false), ("https://linear.app.evil.example/r", false)] {
+            let link = WebAppRules.ownLink(u("https://linear.app/go"), sentTo: u(hop), scope: u("https://linear.app/"))!
+            XCTAssertEqual(WebAppRules.ownLink(link, sentTo: u("https://idp.example/?client_id=1"), scope: u("https://linear.app/")) == nil, signsIn, hop)
+        }
     }
 
     func testNewBundleIDIsRandom128BitHex() {

@@ -104,16 +104,21 @@ import VaneCore
     /// A profile lost with its list comes back, also while another Mac has a tab open in it.
     func testAnotherMacsOpenTabDoesNotKeepALostProfileAway() async throws {
         let (dir, _, manager, other) = try fixture("other")
-        let work = manager.create(name: "Work")
+        let work = manager.create(name: "Work"), enabled: Set<ICloudCategory> = [.profiles, .openTabs]
         let bytes = try XCTUnwrap(Session.encode([[.init(id: UUID().uuidString, url: "https://remote.example", title: "Remote")]]))
         try bytes.write(to: ProfileManager.sessionURL(for: work.id, in: dir))
-        let items = try await other.capture([.profiles, .openTabs])
-        let tab = try XCTUnwrap(items.first { $0.category == .openTabs })
-        let (_, _, localManager, local) = try fixture("local")
-        try await ICloudApplyContext.$baseline.withValue([tab.key: tab]) {
-            try await local.apply(items, deleted: [], enabled: [.profiles, .openTabs])
+        let items = try await other.capture(enabled)
+        let (localDir, defaults, _, local) = try fixture("local")
+        try await local.apply(items, deleted: [], enabled: enabled)
+        // The next launch, with a list made again.
+        let (_, _, remade, _) = try fixture()
+        let next = ICloudLibraryAdapter(directory: localDir, defaults: defaults, deviceID: "local", profiles: remade)
+        let captured = try await next.capture(enabled)
+        XCTAssertTrue(captured.contains { $0.category == .openTabs && $0.profileID == work.id })
+        try await ICloudApplyContext.$baseline.withValue(Dictionary(uniqueKeysWithValues: captured.map { ($0.key, $0) })) {
+            try await next.apply(items, deleted: [], enabled: enabled)
         }
-        XCTAssertEqual(localManager.profiles.first { $0.id == work.id }?.name, "Work")
+        XCTAssertEqual(remade.profiles.first { $0.id == work.id }?.name, "Work")
     }
 
     func testFavouriteSharedAcrossWindowsIsOneOpenTabRecord() async throws {

@@ -213,7 +213,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 
     /// A new Mac's one empty Space, made at its first launch.
     func untouchedFirstSpace() -> String? {
-        guard !profiles.sandboxed, profiles.spaces(for: ProfileManager.defaultID).count == 1 else { return nil }
+        guard !profiles.sandboxed, let first = profiles.spaces(for: ProfileManager.defaultID).first,
+              profiles.spaces(for: ProfileManager.defaultID).count == 1,
+              // As `Spaces.firstSpace` made it.
+              first.icon == "cloud", first.colors == nil, first.appearance == nil,
+              first.colorHex == profiles.profiles.first(where: { $0.id == ProfileManager.defaultID })?.colorHex else { return nil }
         return Spaces.emptyPlaceholder(in: ProfileManager.defaultID).flatMap(mark)
     }
     /// Its id, name and look: with another one, it is the person's own.
@@ -484,7 +488,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         try await captureBarrier()
         try ICloudApplyContext.check()
         try loadRemote()
-        let checkpoint = remoteCheckpoint()
+        let checkpoint = remoteCheckpoint(), remoteRows = Set(remoteItems.map(\.key))
         var remoteCommitted = false
         defer { if !remoteCommitted { restoreRemote(checkpoint) } }
         // Decide now whether the remote Space order wins: the Spaces applied below settle
@@ -545,8 +549,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         })
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
-        // Not told by what another Mac has open: that is here for a profile lost with its list too.
-        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline.filter { !ICloudController.deviceOwned.contains($0.value.category) })
+        // Not told by another Mac's rows: they are here for a profile lost with its list too.
+        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline.filter { !remoteRows.contains($0.key) })
         // Bookmarks and visits wait on their database. They go before those: from the first Space,
         // folder or pin written here to `reconcileLiveLibrary` nothing may suspend, or a window
         // saving in between writes its old sidebar back over the new one, for every Mac.

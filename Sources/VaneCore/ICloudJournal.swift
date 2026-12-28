@@ -321,10 +321,12 @@ public actor ICloudJournal {
         try save(next)
     }
 
-    /// The list of profiles was made again: one it does not have is missing, not deleted.
+    /// The list of profiles was made again: one it does not have is missing, not deleted. What
+    /// this device had open or downloaded in it is gone for the others to know.
     public func noteLost(besides listed: Set<UUID>) throws {
         let known = Set((state.ancestorInventory ?? []).map(\.profileID)).union(state.baseline.values.compactMap(\.profileID))
-        try noteLost(Dictionary(uniqueKeysWithValues: known.subtracting(listed).map { ($0, Set(ICloudCategory.allCases)) }))
+        let shared = Set(ICloudCategory.allCases).subtracting([.openTabs, .recentlyClosedTabs, .downloadHistory])
+        try noteLost(Dictionary(uniqueKeysWithValues: known.subtracting(listed).map { ($0, shared) }))
     }
 
     /// The first exchange of each category after a backup restore, once its records are
