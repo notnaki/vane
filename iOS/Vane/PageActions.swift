@@ -221,7 +221,7 @@ enum SitePrefs {
         // What you typed, reloaded or tapped open in a new window asks as a tap does. Spent on this
         // load: one that never commits (a cancelled download) would leave the page free to ask again.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action) {
-            let vouched = [.other, .reload, .backForward].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
+            let vouched = [.other, .reload, .formResubmitted, .backForward].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
             if vouched { tab?.typed = nil }
             tapped = vouched || Self.tapped(action)
             if tapped { declined = [] }
@@ -286,14 +286,13 @@ enum SitePrefs {
             || action.navigationType == .reload && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET")
     }
     /// A form's page loaded again sends the form again, an order twice: only once you say so. One iOS
-    /// ended or put away comes back by its address, with no question.
+    /// ended or put away comes back by its address, with no question; so does one that may not ask now.
     private func sendFormAgain(_ action: WKNavigationAction, in webView: WKWebView, then answer: @escaping @MainActor (Bool) -> Void) {
-        if tab?.returning == true {
+        guard tab?.returning != true, webView.window != nil, questions.mayAsk(tapped: tapped) else {
             answer(false)
-            if let url = action.request.url { webView.load(URLRequest(url: url)) }
+            if tab?.returning == true || !questions.showing, let url = action.request.url { webView.load(URLRequest(url: url)) }
             return
         }
-        guard webView.window != nil, questions.mayAsk(tapped: tapped) else { return answer(false) }
         let ask = UIAlertController(title: "Send this form again?",
                                     message: "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action.",
                                     preferredStyle: .alert)
