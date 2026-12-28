@@ -771,7 +771,7 @@ import VaneCore
                   suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         // One of several a page started may still wait for "Allow … to download multiple files?".
-        AutoDownloads.whenAnswered(download) { [self] yes in
+        DownloadAnswer.wait(download) { [self] yes in
             guard yes else {
                 self.download(download, didFailWithError: URLError(.cancelled), resumeData: nil)
                 completionHandler(nil)
@@ -1443,43 +1443,10 @@ extension Downloads {
         return opener
     }
 
-    /// The answer a file waits for, kept on WebKit's own object: the decision, then the download.
-    @MainActor final class Answer {
-        private(set) var value: Bool?
-        private var waiting: [@MainActor (Bool) -> Void] = []
-        func give(_ yes: Bool) {
-            value = yes
-            let all = waiting
-            waiting = []
-            all.forEach { $0(yes) }
-        }
-        func then(_ go: @escaping @MainActor (Bool) -> Void) {
-            if let value { go(value) } else { waiting.append(go) }
-        }
-    }
-    private static var answerKey: UInt8 = 0
-
-    /// The gate for a decision WebKit waits for (`WKNavigationAction`, `WKNavigationResponse`).
-    /// WebKit keeps one open per frame and drops it when the page goes on, so of a row of files
-    /// only the last would outlive the question. They go ahead instead, and wait for the answer
-    /// before they get a place on disk (`Downloads.download(_:decideDestinationUsing:…)`).
-    static func gate(_ tab: Tab, web: WKWebView, decision: AnyObject, done: @escaping @MainActor (Bool) -> Void) {
-        let answer = Answer()
-        gate(tab, web: web) { answer.give($0) }
-        if let now = answer.value { return done(now) }
-        objc_setAssociatedObject(decision, &answerKey, answer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        done(true)
-    }
-
-    static func pass(from decision: AnyObject, to download: AnyObject) {
-        guard let answer = objc_getAssociatedObject(decision, &answerKey) as? Answer else { return }
-        objc_setAssociatedObject(download, &answerKey, answer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-
-    /// Runs `go` at once, unless `download` still waits for the answer.
-    static func whenAnswered(_ download: AnyObject, _ go: @escaping @MainActor (Bool) -> Void) {
-        guard let answer = objc_getAssociatedObject(download, &answerKey) as? Answer else { return go(true) }
-        answer.then(go)
+    /// The gate for a decision WebKit waits for; what has to wait does so in
+    /// `Downloads.download(_:decideDestinationUsing:…)`.
+    static func gate(_ tab: Tab, web: WKWebView, decision: AnyObject, done: (Bool) -> Void) {
+        DownloadAnswer.gate(decision, done: done) { gate(tab, web: web, done: $0) }
     }
 
     /// The question's answer goes to every file started while it was up.

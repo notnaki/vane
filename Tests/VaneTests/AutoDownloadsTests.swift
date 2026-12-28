@@ -1,6 +1,7 @@
 import WebKit
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class AutoDownloadsTests: XCTestCase {
     func testOnePerInputThenAskOnceAndTheAnswerHolds() {
@@ -33,8 +34,8 @@ import XCTest
             for _ in 0..<3 {
                 let decision = NSObject(), download = NSObject()
                 AutoDownloads.gate(tab, web: web, decision: decision) { told.append($0) }
-                AutoDownloads.pass(from: decision, to: download)
-                AutoDownloads.whenAnswered(download) { later.append($0) }
+                DownloadAnswer.pass(from: decision, to: download)
+                DownloadAnswer.wait(download) { later.append($0) }
             }
             XCTAssertEqual(told, [true, true, true])
             XCTAssertEqual(later, [], "none has a place on disk yet")
@@ -42,7 +43,7 @@ import XCTest
             XCTAssertEqual(later, [answer, answer, answer])
         }
         var plain: Bool?
-        AutoDownloads.whenAnswered(NSObject()) { plain = $0 }
+        DownloadAnswer.wait(NSObject()) { plain = $0 }
         XCTAssertEqual(plain, true, "one that never had to wait goes on at once")
     }
 

@@ -4,7 +4,8 @@ import WebKit
 // The host every site web app runs: one window, one page, no browser chrome. Vane copies this
 // bundle to ~/Applications/<Name>.app and writes the site into its Info.plist (see
 // WebAppRules and the WebAppInstaller service). Compiled by make-app.sh with
-// Sources/VaneCore/WebApps.swift; it must stay small and never import Vane's modules.
+// Sources/VaneCore/WebApps.swift, FileName.swift and DownloadAnswer.swift; it must stay small
+// and never import Vane's modules.
 //
 // ponytail: no find-in-page, no URL field, no notifications in v1. See the design doc.
 
@@ -386,7 +387,9 @@ import WebKit
         if action.shouldPerformDownload {
             let origin = action.sourceFrame.securityOrigin
             let host = origin.host.isEmpty ? WebAppRules.hostLabel(shown[ObjectIdentifier(w)]) : origin.host.lowercased()
-            gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host) { decisionHandler($0 ? .download : .cancel) }
+            DownloadAnswer.gate(action, done: { decisionHandler($0 ? .download : .cancel) }) {
+                gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host, done: $0)
+            }
             return
         }
         let redirected = says("_isRedirect", action)
@@ -429,7 +432,9 @@ import WebKit
         // From the page's own site in a hidden frame: the usual way for a page to save a file.
         let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
             || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
-        gateDownload(w, own: own, host: host) { decisionHandler($0 ? .download : .cancel) }
+        DownloadAnswer.gate(response, done: { decisionHandler($0 ? .download : .cancel) }) {
+            gateDownload(w, own: own, host: host, done: $0)
+        }
     }
 
     /// mailto:, zoommtg: … belong to other apps, and no page here can load one. Only a link or a
@@ -521,13 +526,20 @@ import WebKit
     }
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
-        closeIfBlankPopup(w)
+        begin(download, after: navigationAction, in: w)
     }
 
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        begin(download, after: navigationResponse, in: w)
+    }
+
+    func begin(_ download: WKDownload, after decision: AnyObject, in w: WKWebView) {
         download.delegate = self
-        closeIfBlankPopup(w)
+        DownloadAnswer.pass(from: decision, to: download)
+        // Not before the answer: the question may be on this pop-up's window.
+        DownloadAnswer.wait(download) { [weak self, weak w] _ in
+            if let self, let w { closeIfBlankPopup(w) }
+        }
     }
 
     /// Download Image and the like in the page's own menu: nothing navigates, so WebKit hands
@@ -563,6 +575,11 @@ import WebKit
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
+        // One of several a page started may still wait for "Allow … to download files?".
+        let allowed: Bool = await withCheckedContinuation { answered in
+            DownloadAnswer.wait(download) { answered.resume(returning: $0) }
+        }
+        guard allowed else { return nil }
         let target = destination(for: suggestedFilename)
         // The site's error page, not the file. As in Vane's tabs (Downloads.refusal).
         if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {

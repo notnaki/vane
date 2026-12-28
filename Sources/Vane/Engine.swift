@@ -3313,7 +3313,7 @@ package struct TitleReveal: Equatable, Sendable {
     package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
-        AutoDownloads.pass(from: navigationAction, to: download)
+        DownloadAnswer.pass(from: navigationAction, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []   // https answered, with a file
         if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTab(w, after: download) }
@@ -3322,7 +3322,7 @@ package struct TitleReveal: Equatable, Sendable {
     package func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
-        AutoDownloads.pass(from: navigationResponse, to: download)
+        DownloadAnswer.pass(from: navigationResponse, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []
         if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTab(w, after: download) }
@@ -3367,7 +3367,7 @@ package struct TitleReveal: Equatable, Sendable {
 
     /// Not while the download waits for its answer: the question may be on this pop-up's window.
     private func dismissDownloadTab(_ w: WKWebView, after download: WKDownload) {
-        AutoDownloads.whenAnswered(download) { [weak self, weak w] _ in
+        DownloadAnswer.wait(download) { [weak self, weak w] _ in
             if let self, let w { dismissDownloadTabIfBlank(w) }
         }
     }
