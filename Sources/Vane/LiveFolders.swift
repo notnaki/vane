@@ -91,10 +91,10 @@ package struct GitHubQuery: Codable, Equatable, Sendable {
     /// Arc's four. Each is one GitHub search qualifier and nothing else, which is why
     /// there is no free-text query box: a folder is a saved *view*, not a search bar.
     package enum Filter: String, Codable, CaseIterable, Sendable, Identifiable {
-        /// GitHub's `involves:` — authored, assigned, mentioned or asked to review, in one
-        /// search. What Arc's "pull requests from you and your team" actually means: a
-        /// folder that only held review requests sat empty for anyone whose own pull
-        /// requests were the ones open.
+        /// GitHub's `involves:` — authored, assigned, mentioned or commented on — and, for
+        /// pull requests, asked to review (`GitHub.terms`), in one search. What Arc's "pull
+        /// requests from you and your team" actually means: a folder that only held review
+        /// requests sat empty for anyone whose own pull requests were the ones open.
         /// `onMyRepos` is the one `involves:` misses: a stranger's pull request on your own
         /// repository involves you in nothing until you touch it.
         case involved, reviewRequested, assigned, created, mentioned, onMyRepos

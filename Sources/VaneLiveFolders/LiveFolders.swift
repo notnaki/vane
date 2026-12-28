@@ -126,7 +126,9 @@ extension GitHub {
     package static func terms(_ q: GitHubQuery, issues: Bool = false, now: Date = .now) -> String {
         // Issues have no reviews: a Review Requested issues folder would always be empty.
         let filter = issues && q.filter == .reviewRequested ? .involved : q.filter
-        var out = [issues ? "is:issue" : "is:pr", "is:open", filter.qualifier]
+        // `involves:` leaves out a review you were asked for and haven't written yet.
+        let about = filter == .involved && !issues ? "(\(filter.qualifier) OR review-requested:@me)" : filter.qualifier
+        var out = [issues ? "is:issue" : "is:pr", "is:open", about]
         if let repo = q.repo.flatMap(repository) { out.append("repo:" + repo) }
         // GitHub reads a bare `updated:>=` date in UTC, so the day is counted in UTC too —
         // in the user's own calendar the folder would quietly hold a day more or less
@@ -147,9 +149,12 @@ extension GitHub {
 
     /// `URLComponents` does the escaping — the terms carry spaces, `:` and `/`, and hand
     /// rolling that is exactly how a repo name ends up meaning two qualifiers.
+    /// `advanced_search` is what reads the OR above, and what makes `user:@me repo:me/app`
+    /// that one repository: without it GitHub takes the two as either.
     package static func search(_ q: GitHubQuery, issues: Bool = false) -> URL? {
         var c = URLComponents(string: api + "/search/issues")
         c?.queryItems = [URLQueryItem(name: "q", value: terms(q, issues: issues, now: .now)),
+                         URLQueryItem(name: "advanced_search", value: "true"),
                          URLQueryItem(name: "per_page", value: String(perPage))]
         return c?.url
     }

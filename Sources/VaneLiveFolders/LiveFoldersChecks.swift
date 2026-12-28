@@ -57,12 +57,12 @@ extension GitHub {
 
         // The query.
         assert("the default folder asks for every open pull request you are part of",
-               terms(GitHubQuery()) == "is:pr is:open involves:@me")
+               terms(GitHubQuery()) == "is:pr is:open (involves:@me OR review-requested:@me)")
         assert("each filter is one qualifier",
-               GitHubQuery.Filter.allCases.map { terms(GitHubQuery(filter: $0)).split(separator: " ").last! }
+               GitHubQuery.Filter.allCases.map { terms(GitHubQuery(filter: $0), issues: $0 == .involved).split(separator: " ").last! }
                    == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
-               terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open involves:@me repo:apple/swift")
+               terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open (involves:@me OR review-requested:@me) repo:apple/swift")
         // Issues: the same search, `is:issue`, and no "Review Requested" (issues have no reviews).
         assert("an issues folder asks for open issues",
                terms(GitHubQuery(), issues: true) == "is:issue is:open involves:@me")
@@ -83,7 +83,7 @@ extension GitHub {
                detail(Data(#"{"state":"closed","user":{"login":"x"}}"#.utf8))?.state == .closed)
         assert("the search url escapes the spaces rather than sending them",
                search(GitHubQuery())?.absoluteString
-                   == "https://api.github.com/search/issues?q=is:pr%20is:open%20involves:@me&per_page=100")
+                   == "https://api.github.com/search/issues?q=is:pr%20is:open%20(involves:@me%20OR%20review-requested:@me)&advanced_search=true&per_page=100")
         assert("…and per_page is the page size, not a guess",
                search(GitHubQuery())?.absoluteString.hasSuffix("per_page=\(perPage)") == true)
         assert("a folder holds up to two hundred pull requests", perPage * maximumPages == 200)
@@ -113,25 +113,25 @@ extension GitHub {
                repository("apple/swift is:merged") == nil)
         assert("…and so is one hidden behind a space", repository("a b/c") == nil)
         assert("a folder with a bad repo asks for every repository instead",
-               terms(GitHubQuery(repo: "not a repo")) == "is:pr is:open involves:@me")
+               terms(GitHubQuery(repo: "not a repo")) == "is:pr is:open (involves:@me OR review-requested:@me)")
 
         // "Active in". A fixed date, because the qualifier is a date and a check against
         // "whenever this ran" would pass however the arithmetic went.
         let noon = Date(timeIntervalSince1970: 1_757_246_400)     // 2025-09-07 12:00 UTC
         assert("any time asks for no date at all",
-               terms(GitHubQuery(), now: noon) == "is:pr is:open involves:@me")
+               terms(GitHubQuery(), now: noon) == "is:pr is:open (involves:@me OR review-requested:@me)")
         assert("last 7 days is a date a week back",
                terms(GitHubQuery(age: .week), now: noon)
-                   == "is:pr is:open involves:@me updated:>=2025-08-31")
+                   == "is:pr is:open (involves:@me OR review-requested:@me) updated:>=2025-08-31")
         assert("last 30 days is a month back",
                terms(GitHubQuery(age: .month), now: noon)
-                   == "is:pr is:open involves:@me updated:>=2025-08-08")
+                   == "is:pr is:open (involves:@me OR review-requested:@me) updated:>=2025-08-08")
         assert("last 90 days is a quarter back",
                terms(GitHubQuery(age: .quarter), now: noon)
-                   == "is:pr is:open involves:@me updated:>=2025-06-09")
+                   == "is:pr is:open (involves:@me OR review-requested:@me) updated:>=2025-06-09")
         assert("…and it goes after the repository, not instead of it",
                terms(GitHubQuery(repo: "apple/swift", age: .week), now: noon)
-                   == "is:pr is:open involves:@me repo:apple/swift updated:>=2025-08-31")
+                   == "is:pr is:open (involves:@me OR review-requested:@me) repo:apple/swift updated:>=2025-08-31")
         // The day is counted in UTC: a minute past midnight in Auckland is still yesterday
         // to GitHub, and a folder that quietly held a day more or less depending on where
         // the user is, is a folder nobody could describe.
@@ -522,7 +522,7 @@ extension GitHub {
                LiveFolders.defaultQuery.filter == .involved
                    && LiveFolders.defaultQuery.repo == nil)
         assert("…which is one search, no repository qualifier",
-               terms(LiveFolders.defaultQuery) == "is:pr is:open involves:@me")
+               terms(LiveFolders.defaultQuery) == "is:pr is:open (involves:@me OR review-requested:@me)")
         assert("…and your own pull requests are in it, which review requests alone never were",
                GitHubQuery.Filter.involved.qualifier == "involves:@me"
                    && GitHubQuery.Filter.reviewRequested.qualifier == "review-requested:@me")
