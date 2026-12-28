@@ -139,12 +139,14 @@ import XCTest
         let tab = try await load("/fsa")
         let saved = try await js(tab, """
             const folder = await showDirectoryPicker();
-            const writer = await (await folder.getFileHandle('export.txt', { create: true })).createWritable();
-            await writer.write('exported'); await writer.close();
+            await Promise.all(['export.txt', 'b.txt', 'c.txt'].map(async name => {
+              const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
+              await writer.write('exported'); await writer.close();
+            }));
             return 'saved';
             """)
         XCTAssertEqual(saved, "saved")
-        XCTAssertEqual(prompts, ["edit project"])
+        XCTAssertEqual(prompts, ["edit project"], "one question for all of them")
         XCTAssertEqual(try String(contentsOfFile: folder + "/export.txt", encoding: .utf8), "exported")
     }
 

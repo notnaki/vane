@@ -242,7 +242,8 @@ The page script is trusted with nothing. Every message is checked again natively
   and only when the origin asking is the one in the address bar. `requestPermission`
   needs a gesture too, and one click is good for one picker or one question. As in Chrome,
   picking a file or folder counts as the click for one question about it in the next five
-  seconds, so a site can save into a folder as soon as you pick it.
+  seconds, so a site can save into a folder as soon as you pick it. Requests for the same
+  pick made while its question is up share the answer.
 - **What.** The page holds an opaque token per pick and names, never paths. Every
   operation resolves the entry again with `realpath` and refuses anything that lands
   outside the picked file or folder: no `/`, `.` or `..` in names, links that lead out

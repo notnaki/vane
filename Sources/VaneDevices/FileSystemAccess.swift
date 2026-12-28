@@ -478,6 +478,9 @@ import vane
         var dropped: [String] = []
         /// A picker or a permission bubble is up.
         var busy = false
+        /// The page's question that is up. Calls that need the same answer wait for it, as in Chrome:
+        /// a site saves the files of a folder all at once.
+        var asking: (token: String, mode: Mode, answer: Task<NSApplication.ModalResponse, Never>)?
         var panel: NSSavePanel?
         var waiting: CheckedContinuation<NSApplication.ModalResponse, Never>?
         var prompt: SitePermissionPrompt?
@@ -659,13 +662,20 @@ import vane
             let mode = try Mode(body["mode"]), target = try ref(body["h"], scope: scope)
             if let granted = session.grants[target.token], granted >= mode { return "granted" }
             if session.denied.contains(target.token) { return "denied" }
-            guard takeGesture(session, about: target.token) else {
-                throw FileAccessError(name: "SecurityError", message: "User activation is required to request permissions.")
+            let response: NSApplication.ModalResponse
+            if let asking = session.asking, asking.token == target.token, asking.mode >= mode {
+                response = await asking.answer.value
+            } else {
+                guard takeGesture(session, about: target.token) else {
+                    throw FileAccessError(name: "SecurityError", message: "User activation is required to request permissions.")
+                }
+                guard !session.busy else { throw .notAllowed("A permission request is already active.") }
+                session.busy = true
+                defer { session.busy = false; session.asking = nil }
+                let answer = Task { await ask(mode, root: target.root, session: session, tab: tab, web: web) }
+                session.asking = (target.token, mode, answer)
+                response = await answer.value
             }
-            guard !session.busy else { throw .notAllowed("A permission request is already active.") }
-            session.busy = true
-            defer { session.busy = false }
-            let response = await ask(mode, root: target.root, session: session, tab: tab, web: web)
             guard current else { throw .abort }
             switch response {
             case .alertFirstButtonReturn, .alertSecondButtonReturn:
