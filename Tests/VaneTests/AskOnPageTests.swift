@@ -44,6 +44,19 @@ import XCTest
         XCTAssertFalse(session.asking, "⌘F goes back to find")
     }
 
+    func testAQuestionAboutAJapanesePageFitsTheOnDeviceModel() {
+        let page = String(repeating: "日本の首都は東京です。", count: 1_000)
+        let history = [(question: "首都は?", answer: page), (question: "人口は?", answer: page)]
+        for earlier in [[], history] {
+            let asked = AppleAI.askPrompt(page: page, question: "首都は?", history: earlier, onDevice: true)
+            XCTAssertLessThan(asked.count, 3_300)
+            XCTAssertTrue(asked.contains("in at most 150 words"))
+        }
+        XCTAssertGreaterThan(AppleAI.askPrompt(page: page, question: "首都は?", history: []).count, 8_000, "a cloud model has the room")
+        XCTAssertEqual(AppleAI.deviceBudget(for: String(repeating: "word ", count: 5_000)), AppleAI.inputBudget)
+        XCTAssertEqual(AppleAI.deviceBudget(for: ""), AppleAI.inputBudget)
+    }
+
     func testAskNeedsAPageAndANewDocumentEndsTheConversation() {
         TestEnvironment.prepare()
         let store = TabStore(isPrivate: true, profileID: UUID())
