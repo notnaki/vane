@@ -1223,7 +1223,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     }
 
     func testMaskedCodesAndCardSecurityCodesAreNotLoginPasswords() async throws {
-        for field in ["name=otpCode", "id=cardCVV", "name=securityCode", "autocomplete=cc-csc"] {
+        for field in ["name=otpCode", "id=cardCVV", "name=securityCode", "name=smsCode", "id=verification-code", "autocomplete=cc-csc"] {
             let (web, capture) = try await fixture("<form><input name=email value=ada@example.test><input class=code type=password \(field)></form>")
             _ = try await js(web, "document.querySelector('.code').focus()")
             expectFalse(try await fill(web), field)

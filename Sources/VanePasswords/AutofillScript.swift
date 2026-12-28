@@ -209,7 +209,7 @@ import vane
           if (hasRole(el, 'current-password') || hasRole(el, 'new-password')) return false;
           // otpCode and cardCVV are words too.
           var name = (el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
-          return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code/i.test(name);
+          return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code|(sms|verify|verification|auth|authentication|authenticator|two.?factor).?(code|token)/i.test(name);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
         // What the field holds: webauthn only adds passkeys to its list.
