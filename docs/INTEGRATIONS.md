@@ -269,7 +269,7 @@ instead: allow that only where you mean to do it. Change either answer in **Site
 ## AI connections and feature routing
 
 AI features are off until you turn them on in onboarding or **Settings → Max**. Apple's
-on-device model is always available and needs no account.
+on-device model needs no account, on a Mac where Apple Intelligence is on.
 
 **Add a connection** with **Add** in **Settings → Max**: ChatGPT, Groq, OpenAI, OpenRouter, or any
 OpenAI-compatible HTTPS API. Then choose a connection for each feature: **Tab titles**,

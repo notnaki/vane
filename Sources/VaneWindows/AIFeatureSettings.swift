@@ -59,7 +59,7 @@ package struct OnboardingAIChoices: View {
             if enabled {
                 AIHooks.providerSettings()
                     .defaultAppStorage(.vane)
-                Text("Apple Intelligence runs on this Mac. ChatGPT and API-key connections send task data to the service selected for each feature. Cloud page summaries also send extracted page text.")
+                Text("Apple Intelligence runs on this Mac. ChatGPT and API-key connections send task data to the service selected for each feature. Cloud page summaries and Ask on Page also send page text and what you ask.")
                     .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         }
