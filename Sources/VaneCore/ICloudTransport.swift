@@ -429,9 +429,7 @@ public enum ICloudAccountChangeAdmission {
         let ticket = generation
         let status = try await container.accountStatus()
         try check(ticket)
-        guard status == .available else {
-            throw ICloudFailure.unavailable("Sign in to an Apple Account with iCloud available, then retry.")
-        }
+        guard status == .available else { throw ICloudFailure.unavailable(Self.explanation(of: status)) }
         let id = try await container.userRecordID()
         try check(ticket)
         let identity = await worker.perform { ICloudIdentity.digest(id.recordName) }
@@ -439,6 +437,15 @@ public enum ICloudAccountChangeAdmission {
         if let activeAccount, activeAccount != identity { revoke(); throw ICloudFailure.accountChanged }
         activeAccount = identity
         return identity
+    }
+    private static func explanation(of status: CKAccountStatus) -> String {
+        switch status {
+        // The same answer for an account that has iCloud Drive or this app turned off.
+        case .noAccount: "Sign in to an Apple Account in the system’s settings, with iCloud Drive and Vane turned on there under iCloud."
+        case .restricted: "Screen Time or a management profile does not allow iCloud on this device."
+        case .temporarilyUnavailable: "Your Apple Account isn’t ready for iCloud yet. If this stays, see whether it asks you to sign in again in the system’s settings."
+        default: "iCloud could not be reached. Your changes stay here, and are sent when it can."
+        }
     }
     private static func controlID(_ category: ICloudCategory) -> CKRecord.ID {
         CKRecord.ID(recordName: ICloudIdentity.digest(category.rawValue), zoneID: controlZone)

@@ -213,6 +213,16 @@ import VaneCore
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    func testADamagedTabListOfAClosedProfileDoesNotStopSync() async throws {
+        let (dir, _, manager, adapter) = try fixture()
+        let file = ProfileManager.sessionURL(for: manager.create(name: "Work").id, in: dir)
+        let bytes = try XCTUnwrap(Session.encode([[.init(id: UUID().uuidString, url: "https://work.example", title: "Work")]]))
+        try Data(bytes.prefix(20)).write(to: file)
+        try bytes.write(to: file.appendingPathExtension("previous"))
+        let items = try await adapter.capture([.openTabs])
+        XCTAssertEqual(items.map(\.profileID), [manager.profiles.last?.id])
+    }
+
     /// A profile lost with its list comes back, also while another Mac has a tab open in it.
     func testAnotherMacsOpenTabDoesNotKeepALostProfileAway() async throws {
         let (dir, _, manager, other) = try fixture("other")
@@ -882,6 +892,37 @@ import VaneCore
         }
         let pending = await reopened.pending(enabled: [.sidebarFolders])
         XCTAssertTrue(pending.isEmpty, "A successfully applied folder move must not echo a local undo")
+    }
+
+    /// The file with other devices' rows gone, as from a cleaned or half-copied data folder.
+    func testALostDeviceListDeletesNoFoldersOfOtherMacs() async throws {
+        let (directory, defaults, manager, adapter) = try fixture("target")
+        let (otherDirectory, _, otherManager, other) = try fixture("source")
+        let url = URL(string: "https://theirs.example")!, folder = Folder(name: "Theirs")
+        let page = SpaceLayout.Page(id: UUID(), url: url, kind: .today, title: "Page", home: nil)
+        var space = otherManager.createSpace(name: "Work", in: otherManager.profiles[0].id)
+        space.tabURLs = [url]
+        space.layout = SpaceLayout(tabs: [page], pins: Pins(), today: Pins(entries: [
+            .init(row: .folder(folder), parent: nil), .init(row: .tab(page.id.uuidString), parent: folder.id)]), splits: [])
+        XCTAssertTrue(otherManager.updateSpace(space))
+        let theirs = try ICloudJournal(directory: otherDirectory, deviceID: "source")
+        try await theirs.capture(try await other.capture([.sidebarFolders]), enabled: [.sidebarFolders])
+        let (controller, transport) = folderController(directory: directory, defaults: defaults, adapter: adapter)
+        transport.incoming = await theirs.pending(enabled: [.sidebarFolders])
+        await controller.setMasterEnabled(true)
+        XCTAssertNil(controller.lastError)
+        let lists = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("icloud-device-lists") }
+        XCTAssertEqual(lists.count, 1)
+        for list in lists { try FileManager.default.removeItem(at: list) }
+        let relaunched = ICloudLibraryAdapter(directory: directory, defaults: defaults, deviceID: "target", profiles: manager)
+        let cloud = LibraryCloudTransport()
+        let next = ICloudController(directory: directory, defaults: defaults, transport: cloud, adapters: [relaunched], recovery: {})
+        await next.syncNow()
+        XCTAssertNil(next.lastError)
+        XCTAssertTrue(cloud.sent.allSatisfy { $0.deletion == nil })
+        let kept = try await relaunched.capture([.sidebarFolders])
+        XCTAssertTrue(kept.contains { $0.id == folder.id.uuidString })
     }
 
     func testFolderMovesFromTodayToPinnedThroughControllerReadback() async throws {
