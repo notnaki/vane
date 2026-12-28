@@ -1272,6 +1272,8 @@ struct PrivacyPane: View {
     @State private var grants: [SitePermissions.Grant] = []
     @State private var httpExceptions: [String] = []
     @State private var deviceGrants: [DevicesHooks.Listed] = []
+    @State private var boosted = false
+    @State private var trustedAnyway = false
     @State private var clearing: Profile?
     @State private var managingData: Profile?
 
@@ -1371,6 +1373,7 @@ struct PrivacyPane: View {
                                 reload()
                             }
                         }
+                        .disabled(!boosted)
                     }
                     SettingsRow("Certificates you trusted anyway", icon: "checkmark.seal.fill", tint: .red) {
                         Button("Forget Exceptions…") {
@@ -1378,8 +1381,10 @@ struct PrivacyPane: View {
                                        "Forget",
                                        "Those sites will ask again the next time you visit them.") {
                                 CertificateTrust.forget(profile: profile.id)
+                                reload()
                             }
                         }
+                        .disabled(!trustedAnyway)
                     }
                 }
             }
@@ -1430,5 +1435,7 @@ struct PrivacyPane: View {
         grants = SitePermissions.all(profileID: profile.id)
         httpExceptions = HTTPSOnly.exceptions(profileID: profile.id)
         deviceGrants = DevicesHooks.listed(profile.id)
+        boosted = !SiteBoosts.records(profile: profile.id).isEmpty
+        trustedAnyway = CertificateTrust.remembersAny(profile: profile.id)
     }
 }

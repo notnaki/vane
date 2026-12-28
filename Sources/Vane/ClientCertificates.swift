@@ -132,5 +132,6 @@ package enum ClientCertificates {
 
         func forget(profileID: UUID) { choices = choices.filter { $0.key.profileID != profileID } }
         func forgetAll() { choices.removeAll() }
+        func remembersAny(profileID: UUID) -> Bool { choices.keys.contains { $0.profileID == profileID } }
     }
 }

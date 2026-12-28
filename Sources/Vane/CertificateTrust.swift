@@ -184,6 +184,12 @@ import WebKit
         }
     }
 
+    /// Whether `forget(profile:)` has anything to forget. A private tab's exceptions go with the tab.
+    package static func remembersAny(profile profileID: UUID) -> Bool {
+        clientSession.remembersAny(profileID: profileID)
+            || defaults.dictionaryRepresentation().keys.contains { scope(from: $0)?.profileID == profileID }
+    }
+
     package static func forgetAll() {
         clientSession.forgetAll()
         for k in defaults.dictionaryRepresentation().keys
