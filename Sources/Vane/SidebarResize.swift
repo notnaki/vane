@@ -367,7 +367,8 @@ struct SidebarHandle: View {
             .accessibilityLabel("Sidebar Width")
             .accessibilityValue("\(Int(presentedWidth)) points")
             .accessibilityHint("Drag to resize the sidebar. Double-click to reset it.")
-            .accessibilityAddTraits(.isButton)
+            // Adjustable, as `SplitDivider` is: it was a button that did nothing when pressed.
+            .accessibilityAdjustableAction { step($0 == .increment ? 20 : -20) }
             .accessibilityAction(named: "Widen Sidebar") { step(20) }
             .accessibilityAction(named: "Narrow Sidebar") { step(-20) }
             .accessibilityAction(named: "Reset Sidebar Width") {
