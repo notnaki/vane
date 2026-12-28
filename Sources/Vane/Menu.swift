@@ -1,4 +1,5 @@
 import AppKit
+import VaneCore
 import WebKit
 
 /// Leave website-priority keys in the responder chain while keeping explicit menu
@@ -69,17 +70,40 @@ import WebKit
     package static func save(_ tab: Tab) {
         guard tab.easelID == nil, let url = tab.currentURL, let web = tab.existingWeb else { return }
         let document = tab.readingDocumentGeneration
+        let itself = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
+        let pdf = web.responds(to: itself) ? tab.navigationState.suggestedFilename(for: url) : nil
         let panel = NSSavePanel()
-        let base = TidyTitles.title(for: tab)
-        panel.nameFieldStringValue = (base.isEmpty ? (url.host ?? "Page") : base) + ".webarchive"
+        panel.nameFieldStringValue = name(title: TidyTitles.title(for: tab), host: url.host, pdf: pdf)
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url,
-              tab.existingWeb === web, tab.readingDocumentGeneration == document else { return }
-        web.createWebArchiveData { result in
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        // Pages reload and move on behind the panel, and half a PDF is no PDF.
+        let changed = tab.existingWeb !== web || tab.readingDocumentGeneration != document
+        guard !changed, pdf == nil || !web.isLoading else {
+            Toasts.show("Couldn’t save page", kind: .error,
+                        detail: changed ? "It changed before it was saved." : "It is still loading.")
+            return
+        }
+        func write(_ result: Result<Data, any Error>) {
             // Atomic, so a failed write leaves a replaced file as it was; and said, not silent.
             do { try result.get().write(to: destination, options: .atomic) }
             catch { Toasts.show("Couldn’t save page", kind: .error, detail: error.localizedDescription) }
         }
+        guard pdf != nil else { web.createWebArchiveData { write($0) }; return }
+        let reply: @convention(block) (NSData?, NSError?) -> Void = { data, error in
+            MainActor.assumeIsolated {
+                guard let data, data.length > 0 else { return write(.failure(error ?? (CocoaError(.fileReadUnknown) as NSError))) }
+                write(.success(data as Data))
+            }
+        }
+        web.perform(itself, with: unsafeBitCast(reply, to: AnyObject.self))
+    }
+
+    /// The name the panel offers. A PDF (`pdf`, the site's name for it) is saved as itself, not
+    /// in an archive only a browser opens. Cut to what a disk takes, or Save would only complain
+    /// that the name is too long: a post's title can be the whole post.
+    package nonisolated static func name(title: String, host: String?, pdf: String?) -> String {
+        let (stem, ext) = FileName.parts(pdf.map { FileName.safe($0) } ?? (title.isEmpty ? host ?? "Page" : title) + ".webarchive")
+        return stem + ext
     }
 }
 
