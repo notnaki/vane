@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import WebKit
 
 /// Native upload sheets belong to the requesting tab document and window. Returning
@@ -25,14 +24,6 @@ import WebKit
     }
     private static var pending: [UUID: Pending] = [:]
 
-    // Confirmed on 27.0.1, kept for the 27.0 release family pending a verified
-    // engine fix. WKUIDelegate grants selected roots, but WebKit's form policy
-    // rejects enumerated children before our navigation delegate is called.
-    static func directoryUploadsUnavailable(on version: OperatingSystemVersion =
-        ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
-        version.majorVersion == 27 && version.minorVersion == 0
-    }
-
     static func choose(parameters: WKOpenPanelParameters, tab: Tab, web: WKWebView,
                        completion: @escaping @MainActor ([URL]?) -> Void) {
         guard tab.existingWeb === web else { completion(nil); return }
@@ -56,21 +47,7 @@ import WebKit
                 && !web.isOutOfSight
         }, completion: completion)
         let panel = request.panel
-        panel.canChooseFiles = !parameters.allowsDirectories
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.treatsFilePackagesAsDirectories = parameters.allowsDirectories
-        panel.canCreateDirectories = false
-        if !parameters.allowsDirectories {
-            func list(_ name: String) -> [String] {
-                let selector = NSSelectorFromString(name)
-                guard parameters.responds(to: selector) else { return [] }
-                return parameters.perform(selector)?.takeUnretainedValue() as? [String] ?? []
-            }
-            // WebKit's own list adds HEIC where it converts to what the page takes.
-            panel.allowedContentTypes = types(accepting: list("_acceptedMIMETypes"), extensions: list("_acceptedFileExtensions"),
-                                              known: list("_allowedFileExtensions"))
-        }
+        UploadPanel.configure(panel, for: parameters)
         pending[id] = request
         request.closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
@@ -78,7 +55,7 @@ import WebKit
                     if pending[id] === request { cancel(tabID: id) }
                 }
             }
-        if parameters.allowsDirectories && directoryUploadsUnavailable() {
+        if parameters.allowsDirectories && UploadPanel.directoryUploadsUnavailable() {
             let alert = StyledAlert()
             alert.symbol = "folder.badge.minus"
             alert.messageText = "Folder uploads unavailable"
@@ -99,27 +76,6 @@ import WebKit
             request.stopObserving()
             completion(response == .OK && request.isCurrent() ? panel.urls : nil)
         }
-    }
-
-    /// The files the page's `accept` names; the panel greys out the rest, as in Safari. Empty is
-    /// every file: also where the page names a kind macOS doesn't know, since the user may have one.
-    nonisolated static func types(accepting mimeTypes: [String], extensions: [String], known: [String]) -> [UTType] {
-        // `text/*` is left out: macOS doesn't know most kinds of source code for text.
-        let families: [String: UTType] = ["image/*": .image, "video/*": .movie, "audio/*": .audio]
-        // Files it can't tell the kind of, by the name a page has for them.
-        let unknown = ["image/*": ["jfif", "apng"], "image/jpeg": ["jfif"], "image/png": ["apng"],
-                       "video/*": ["mkv", "vob"], "audio/*": ["mka", "weba"], "audio/webm": ["weba"]]
-        var types = mimeTypes.flatMap { unknown[$0] ?? [] }.compactMap { UTType(filenameExtension: $0) }
-        for name in mimeTypes {
-            guard let type = families[name] ?? UTType(mimeType: name), !type.isDynamic else { return [] }
-            types.append(type)
-        }
-        for name in extensions + known {
-            guard !name.contains("*"), let type = UTType(filenameExtension: name.hasPrefix(".") ? String(name.dropFirst()) : name)
-            else { return [] }
-            types.append(type)
-        }
-        return types
     }
 
     /// Whether this tab's own upload panel is waiting for a person.

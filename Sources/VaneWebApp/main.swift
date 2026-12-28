@@ -4,8 +4,8 @@ import WebKit
 // The host every site web app runs: one window, one page, no browser chrome. Vane copies this
 // bundle to ~/Applications/<Name>.app and writes the site into its Info.plist (see
 // WebAppRules and the WebAppInstaller service). Compiled by make-app.sh with
-// Sources/VaneCore/WebApps.swift, FileName.swift and DownloadAnswer.swift; it must stay small
-// and never import Vane's modules.
+// Sources/VaneCore/WebApps.swift, FileName.swift and DownloadAnswer.swift, and Sources/Vane/
+// SearchMenuWebView.swift and UploadPanel.swift; it must stay small and never import Vane's modules.
 //
 // ponytail: no find-in-page, no URL field, no notifications in v1. See the design doc.
 
@@ -950,9 +950,15 @@ import WebKit
 
     func webView(_ w: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        if parameters.allowsDirectories, UploadPanel.directoryUploadsUnavailable() {
+            let alert = NSAlert()
+            alert.messageText = "Folder uploads unavailable"
+            alert.informativeText = "This version of macOS can stop the page before a folder upload reaches the website. Use the website’s individual-file upload option, or try another browser."
+            alert.runModal()
+            return nil
+        }
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
+        UploadPanel.configure(panel, for: parameters)
         return panel.runModal() == .OK ? panel.urls : nil
     }
 

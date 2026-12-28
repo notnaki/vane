@@ -50,7 +50,7 @@ import XCTest
 
     func testThePanelOffersTheFilesThePageAccepts() {
         func offers(_ file: String, _ mimeTypes: [String], _ extensions: [String] = [], known: [String] = []) -> Bool {
-            let types = FileUploads.types(accepting: mimeTypes, extensions: extensions, known: known)
+            let types = UploadPanel.types(accepting: mimeTypes, extensions: extensions, known: known)
             guard let type = UTType(filenameExtension: file) else { return false }
             return types.isEmpty || types.contains { type.conforms(to: $0) }
         }
