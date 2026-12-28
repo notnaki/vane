@@ -216,7 +216,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard !profiles.sandboxed, let first = profiles.spaces(for: ProfileManager.defaultID).first,
               profiles.spaces(for: ProfileManager.defaultID).count == 1,
               // As `Spaces.firstSpace` made it.
-              first.icon == "cloud", first.colors == nil, first.appearance == nil,
+              first.icon == "cloud", first.colors == nil, first.appearance == nil, first.tint == nil, first.grain == nil,
               first.colorHex == profiles.profiles.first(where: { $0.id == ProfileManager.defaultID })?.colorHex else { return nil }
         return Spaces.emptyPlaceholder(in: ProfileManager.defaultID).flatMap(mark)
     }

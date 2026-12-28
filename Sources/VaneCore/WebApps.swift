@@ -95,7 +95,7 @@ public enum WebAppRules {
     public static func signsIn(_ url: URL, scope: URL, redirectedFrom link: URL? = nil) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
         let site = [registrableDomain(scope.host?.lowercased() ?? "")]
-        if let link, inScope(link, scope: scope), !names(link, host, site: site) {
+        if let link, inScope(link, scope: scope) || signsIn(link, scope: scope), !names(link, host, site: site) {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             if query.contains(where: {
                 ["client_id", "SAMLRequest"].contains($0.name)
@@ -110,12 +110,14 @@ public enum WebAppRules {
     /// Whether a link itself says where it goes on to (`/redirect?q=https://…`), which whoever
     /// wrote it chose, not the app's `site`.
     private static func names(_ link: URL, _ host: String, site: [String]) -> Bool {
-        var text = link.absoluteString.lowercased()
+        var text = link.absoluteString
         for _ in 0..<2 { text = text.removingPercentEncoding ?? text }
+        text = text.lowercased()
+        let own = site + [link.host?.lowercased() ?? ""]
         var rest = ""
         for part in text.components(separatedBy: "//").dropFirst() {
-            let named = part.prefix { !"/?#&:".contains($0) }
-            guard cookieMatches(String(named), domains: site) else { return true }
+            let named = part.prefix { !"/\\?#&:".contains($0) }
+            guard cookieMatches(String(named), domains: own) else { return true }
             rest += part.dropFirst(named.count)
         }
         return rest.contains(host)

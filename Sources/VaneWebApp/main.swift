@@ -753,7 +753,7 @@ import WebKit
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A pop-up's own site is no reason to replace the page in the main window.
             if WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
-                ownLink = WebAppRules.inScope(url, scope: scope) ? url : nil
+                ownLink = url
                 web.load(action.request)
                 showWindow()   // clicked in a pop-up, it may be behind that, or closed
             }
