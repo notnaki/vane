@@ -147,6 +147,12 @@ final class ControlTests: XCTestCase {
         }
         let name = try await PageDriver.js(web, "return V.center(sel).name;", ["sel": ["kind": "css", "value": "#wrap"]]) as? String
         XCTAssertEqual(name, "Reply", "a click on the wrapper goes to what is in it")
+        let pinched = try await PageDriver.js(web, """
+            Object.defineProperty(window, 'visualViewport', {value: {offsetLeft: 5, offsetTop: 3, scale: 2}, configurable: true});
+            const line = V.center(sel).line, b = document.querySelector('#wrap button').getBoundingClientRect();
+            return [line[0] - (b.left - 5) * 2, line[1] - (b.top - 3) * 2, line[2] - b.width * 2];
+            """, ["sel": ["kind": "css", "value": "#wrap"]]) as? [Int]
+        XCTAssertEqual(pinched, [0, 0, 0], "a click on a pinched page goes where the element shows")
         let spots = try await PageDriver.js(web, """
             document.body.insertAdjacentHTML('beforeend', `<p style="height:3000px"></p>
               <article style="height:2000px"><p style="height:1500px"></p><a id=words href="/" style="display:contents">Read more</a></article>

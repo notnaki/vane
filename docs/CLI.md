@@ -183,6 +183,7 @@ without a new document (a single-page app's route), or more than 40 elements cha
 prints `<title> — <url>` and the trimmed snapshot instead of a long diff. `scroll` always
 prints its new position and what is now on screen. An action's own answer (`select`'s
 values, `scroll`'s position, `upload`'s file names) comes on the first line.
+A page that closes itself, as a sign-in's pop-up does, ends the wait with `the tab closed`.
 
 Something only you can answer ends the wait with a note: a page's `alert()`, `confirm()`
 or `prompt()` (answer it with `dialog`), or `waiting on you: …` for a camera, microphone,
@@ -202,7 +203,8 @@ A tab already showing that url, in the profile the new tab would open in (the `-
 else the front window's), is reused (and brought forward unless `--background`);
 `--new` always opens another. With `--space` and `--background` the window stays in the Space
 it shows, and `vane close` closes the page there too. `--json` always answers `tab` and `text`, with `title` and
-`url` once the page answered.
+`url` once the page answered. The address of a file downloads it, as in a browser: the tab closes,
+and `open` says so and names the download.
 
 ### Native UI never strands an agent
 
@@ -309,7 +311,8 @@ id then. A command that only reads also takes text anywhere in a tab's host, the
 title, ignoring case (`--tab github`); among several the active one wins, then the one used
 most recently, and the tab it read is named on stderr (`(--tab github is t3 github.com)`,
 or `tab` in `--json`). When none matches, the error lists a few tabs. `close` and `move`
-take only tab ids; `activate` takes a tab id, then a Space's name, then a site. Selectors are `@eN` (a ref from the last
+take only tab ids; `activate` takes a tab id, then a Space's name, then a site. It waits for
+the page of a tab that was asleep. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
 navigates; a stale ref is an error, never a click on something else. What is inside an iframe is in none of these: snapshots, `find` and selectors see the page itself. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that

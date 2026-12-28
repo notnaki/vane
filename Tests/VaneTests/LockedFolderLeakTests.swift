@@ -4,6 +4,7 @@ import XCTest
 @testable import VaneSpaceTools
 @testable import VaneSync
 @testable import VaneAI
+@testable import VaneLibrary
 
 @MainActor final class LockedFolderLeakTests: XCTestCase {
     private func store(profile: UUID = UUID()) -> TabStore {
@@ -54,6 +55,18 @@ import XCTest
         XCTAssertFalse(sent)
         XCTAssertNil(UserDefaults.vane.dictionary(forKey:
             ProfileManager.defaultsKey("tidyTitleCacheV2", store.profileID))?[secret.currentURL!.absoluteString])
+    }
+
+    func testAutoArchiveLeavesALockedFoldersTabsWhileItIsOpen() {
+        let store = store(), folder = Folder(name: "Kept", requiresAuthentication: true)
+        let kept = tab(in: store, path: "kept", kind: .today), idle = tab(in: store, path: "idle", kind: .today)
+        store.todayShape = Pins(entries: [.init(row: .folder(folder)),
+            .init(row: .tab(kept.id.uuidString), parent: folder.id),
+            .init(row: .tab(idle.id.uuidString))])
+        store.folderAuthentication.unlock(folder.id, profile: store.profileID, reason: "Fixture") { _ in }
+        XCTAssertFalse(store.isTabLocked(kept.id))
+        store.archiveIdleToday(now: .now + 172_800, after: 86_400)
+        XCTAssertEqual(store.tabs.map(\.id), [kept.id])
     }
 
     func testTitleRefreshRechecksProtectionBeforeQueuedGeneration() async throws {

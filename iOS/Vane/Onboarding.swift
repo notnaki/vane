@@ -140,15 +140,19 @@ struct Onboarding: View {
                  sync.available ? "Your Spaces, favourites, pinned tabs and bookmarks from Vane on your Mac, through your own iCloud."
                                 : "Sign in to iCloud in the Settings app, then turn on sync in Vane's Settings.") {
                 if sync.available {
-                    Toggle("Sync with iCloud", isOn: Binding(get: { sync.enabled }, set: { on in
-                        sync.enabled = on
-                        if on { Task { await sync.run() } }
-                    }))
+                    Toggle("Sync with iCloud", isOn: Binding(get: { sync.enabled }, set: { sync.enabled = $0 }))
                     .fontWeight(.medium)
                     .padding(.horizontal, 16).frame(minHeight: 52)
                     .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    // Not signed in to iCloud, or it's full: said here, not only in Settings, or the switch looks as if it had worked.
+                    if let problem = sync.problem {
+                        Text(problem).font(.footnote).foregroundStyle(muted)
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
+                    }
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: sync.problem)
         case .ready:
             VStack(spacing: 24) {
                 Image(systemName: "checkmark").font(.system(size: 26, weight: .light))

@@ -311,11 +311,11 @@ public actor ICloudJournal {
     /// The file that held these categories of these profiles could not be read or is gone, so this
     /// device started it over. What it knew of them leaves the baseline: missing here is not
     /// deleted, and iCloud's copies come back. Everything else keeps its baseline, so nothing
-    /// older here is sent again.
-    public func noteLost(_ lost: [UUID: Set<ICloudCategory>]) throws {
+    /// older here is sent again. `keep`: what the file never held, so that is not lost with it.
+    public func noteLost(_ lost: [UUID: Set<ICloudCategory>], keeping keep: @Sendable (ICloudItem) -> Bool = { _ in false }) throws {
         func isLost(_ profile: UUID?, _ category: ICloudCategory) -> Bool { profile.flatMap { lost[$0] }?.contains(category) == true }
         var next = state
-        next.baseline = next.baseline.filter { !isLost($0.value.profileID, $0.value.category) }
+        next.baseline = next.baseline.filter { !isLost($0.value.profileID, $0.value.category) || keep($0.value) }
         next.ancestorInventory?.removeAll { isLost($0.profileID, $0.kind == .profile ? .profiles : .spaces) }
         guard next != state else { return }
         try save(next)

@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import Combine
 import vane
+import VaneCore
 import VaneSettingsKit
 
 /// Settings ▸ Passwords: the saved logins, grouped by site, searchable, editable.
@@ -919,14 +920,13 @@ extension PasswordsPane {
     static func groups(_ logins: [Passwords.Login],
                        query: String, sort: PasswordSort = .website,
                        used: [String: Date] = [:]) -> [(host: String, logins: [Passwords.Login])] {
-        let terms = query.lowercased().split(whereSeparator: \.isWhitespace)
-        let hits = terms.isEmpty ? logins : logins.filter { login in
-            terms.allSatisfy { login.host.lowercased().contains($0) || login.account.lowercased().contains($0) }
-        }
+        let hits = logins.filter { TextMatch.hasWords(of: query, in: [$0.host, $0.account]) }
         return Dictionary(grouping: hits, by: \.host)
             .map { (host: $0.key, logins: $0.value.sorted { a, b in
                 if sort == .recent, used[a.id] != used[b.id] { return (used[a.id] ?? .distantPast) > (used[b.id] ?? .distantPast) }
-                return (a.account, a.origin.url.absoluteString) < (b.account, b.origin.url.absoluteString)
+                // As names are listed: raw text put every capital and "ç" out of place.
+                let order = a.account.localizedStandardCompare(b.account)
+                return order == .orderedSame ? a.origin.url.absoluteString < b.origin.url.absoluteString : order == .orderedAscending
             }) }
             .sorted { a, b in
                 if sort == .recent {
@@ -934,8 +934,9 @@ extension PasswordsPane {
                     let second = b.logins.compactMap { used[$0.id] }.max() ?? .distantPast
                     if first != second { return first > second }
                 }
-                if sort == .username, a.logins.first?.account != b.logins.first?.account {
-                    return (a.logins.first?.account ?? "") < (b.logins.first?.account ?? "")
+                if sort == .username {
+                    let order = (a.logins.first?.account ?? "").localizedStandardCompare(b.logins.first?.account ?? "")
+                    if order != .orderedSame { return order == .orderedAscending }
                 }
                 return a.host < b.host
             }
@@ -963,10 +964,7 @@ extension PasswordsPane {
 
     /// The same needle against a bare list of hosts, for the Never Saved card.
     static func matching(_ hosts: [String], query: String) -> [String] {
-        let terms = query.lowercased().split(whereSeparator: \.isWhitespace)
-        return terms.isEmpty ? hosts : hosts.filter { host in
-            terms.allSatisfy { host.lowercased().contains($0) }
-        }
+        hosts.filter { TextMatch.hasWords(of: query, in: [$0]) }
     }
 
     /// The Undo toast's words. Named so it can be asserted: a dangling account name is

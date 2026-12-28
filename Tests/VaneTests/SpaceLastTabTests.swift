@@ -28,4 +28,21 @@ import XCTest
         XCTAssertNil(after?[space.uuidString])
         XCTAssertEqual(after?[other.uuidString], "https://two.example/")
     }
+
+    func testADeletedProfileTakesItsSpacesRowsWithIt() throws {
+        TestEnvironment.prepare()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("last-tab-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = ProfileManager(directory: directory, sandboxed: true)
+        let kept = manager.createSpace(name: "Kept", in: manager.profiles[0].id)
+        let work = manager.create(name: "Work")
+        let gone = manager.createSpace(name: "Gone", in: work.id)
+        defer { for space in [kept.id, gone.id] { Spaces.rememberTab(nil, in: space) } }
+        Spaces.rememberTab("https://one.example/", in: kept.id)
+        Spaces.rememberTab("https://two.example/", in: gone.id)
+        XCTAssertTrue(manager.delete(work.id))
+        XCTAssertEqual(Spaces.lastTab(in: kept.id), "https://one.example/")
+        XCTAssertNil(Spaces.lastTab(in: gone.id))
+    }
 }

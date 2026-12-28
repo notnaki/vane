@@ -626,7 +626,7 @@ package struct Space: Identifiable, Codable, Equatable {
         profiles = remaining
         activeID = nextActiveID
         if !sandboxed { Windows.forget(profileID: id) }
-        forgetLibraryPreferences(for: id)
+        forgetLibraryPreferences(for: id, spaces: gone)
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)
         // The profile's data goes in VaneProfiles (`ProfileDataRemoval.remove`).
@@ -659,7 +659,7 @@ package struct Space: Identifiable, Codable, Equatable {
         profiles = remaining
         activeID = nextActiveID
         if !sandboxed { Windows.forget(profileID: id) }
-        forgetLibraryPreferences(for: id)
+        forgetLibraryPreferences(for: id, spaces: gone)
         // Invalidate documents before yielding to credential/database workers. A stale
         // window must not enqueue new content for a profile already absent on disk.
         EaselStore.forget(id, directory: directory)
@@ -698,9 +698,11 @@ package struct Space: Identifiable, Codable, Equatable {
         }
     }
 
-    private func forgetLibraryPreferences(for id: UUID) {
+    private func forgetLibraryPreferences(for id: UUID, spaces: Set<UUID>) {
         Archive.forget(id)
         Self.removeArchivedPreferences(for: id)
+        // The page each of its Spaces was left on is kept by Space, not by profile.
+        for space in spaces { Spaces.rememberTab(nil, in: space) }
     }
 
     /// The download-folder choice a deleted profile takes with it. Here because

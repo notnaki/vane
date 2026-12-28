@@ -24,7 +24,7 @@ import vane
             the clear: anyone on the same network, and every network in between, can read what \
             you send and change what comes back.
 
-            Vane will stop upgrading this one site until you forget it. Every other site keeps \
+            Vane will load this one site without asking for up to a week. Every other site keeps \
             its https-only protection, and Vane will still refuse to fill a saved password here.
             """
         alert.addButton(withTitle: "Go Back")

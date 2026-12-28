@@ -22,8 +22,8 @@ language isn't downloaded yet, macOS asks first. Form fields and code are left a
 Text the page adds as you go, such as the next posts in a feed or a menu you open, is
 translated too, until another tab in the window is. Choose **Show Original** to undo.
 
-When a page loads in another language, Vane offers **Translate this page?** under the
-address bar: **Translate**, **Not now**, or **Never Translate This Site**. After you
+When a page loads in a language that isn't in your Mac's **Preferred Languages**, Vane
+offers **Translate this page?** under the address bar: **Translate**, **Not now**, or **Never Translate This Site**. After you
 translate, later pages on that site in the same tab translate automatically. To be
 offered again on a site, turn on **Offer to Translate** in Site Controls. Private windows
 don't make the offer.

@@ -59,8 +59,9 @@ import VaneCore
               tab.permissionGeneration == generation, web.window === window, window.isVisible, !web.isOutOfSight,
               let top = scope(topOrigin, tab: tab), top == SitePermissions.scope(for: tab),
               let requesting = scope(frame.securityOrigin, tab: tab), requesting == top,
-              let snapshot = await snapshot(web, frame: main), snapshot.alive,
-              main == nil || URL(page: snapshot.href) == frame.request.url else { return nil }
+              // Not its address: `<a href="#" onclick="locate()">` changes that in the click that asks.
+              // `generation` tells a new document from the one that asked.
+              let snapshot = await snapshot(web, frame: main), snapshot.alive else { return nil }
         let document = SitePermissionDocument(tab: tab, web: web, window: window, frame: main,
                                               scope: requesting, generation: generation, token: snapshot.token,
                                               clicked: snapshot.clicked)
@@ -83,10 +84,10 @@ import VaneCore
         return ownerIsCurrent && value.alive && value.token == token
     }
 
-    private struct Snapshot: Decodable { let token: String; let href: String; let alive: Bool; let clicked: Bool }
+    private struct Snapshot: Decodable { let token: String; let alive: Bool; let clicked: Bool }
     private static func snapshot(_ web: WKWebView, frame: WKFrameInfo?) async -> Snapshot? {
         let value: String? = await withCheckedContinuation { continuation in
-            web.evaluateJavaScript("JSON.stringify({...globalThis.__vanePermissionDocument, href: location.href})",
+            web.evaluateJavaScript("JSON.stringify(globalThis.__vanePermissionDocument)",
                                    in: frame, in: world) { result in
                 continuation.resume(returning: (try? result.get()) as? String)
             }

@@ -808,10 +808,15 @@ package struct TitleReveal: Equatable, Sendable {
     @Published package var pictureInPicture = false
     @Published package var inMeetCall = false
     /// Its page has the camera or the microphone, muted or not: a call with nobody speaking, a
-    /// recording. It makes no sound then, so nothing else says it is in use.
+    /// recording. Or it is given a window or the screen, which only SPI tells. It makes no sound
+    /// then, so nothing else says it is in use.
     package var capturing: Bool {
-        existingWeb.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+        guard let web = existingWeb else { return false }
+        if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+        return web.responds(to: Self.displayCaptureState)
+            && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
     }
+    private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
     /// In use until now, as a tab that stopped playing.
     private func captureChanged(in web: WKWebView) {
         if existingWeb === web, !tornDown, !capturing { lastQuiet = .now }
@@ -852,7 +857,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// WebKit's `hasOnlySecureContent` and whether `serverTrust` evaluates — the pill's
     /// insecure glyph. Both start true and are only ever set by a live page.
     @Published var secureContent = true
-    @Published var certificateTrusted = true
+    @Published package var certificateTrusted = true
     /// Developer Mode — the bar above the page and the outline round it. Decided by
     /// `DeveloperMode.apply` from where the tab is; never set by hand.
     @Published package var developer = false
@@ -1537,6 +1542,12 @@ package struct TitleReveal: Equatable, Sendable {
     var leaving: LeaveRequest?
     /// The load Stop ended, until its failure arrives or something else is asked for.
     private weak var stoppedLoad: WKNavigation?
+    /// The load of a typed name that Vane, not the user, chose https for, until the site answers.
+    private weak var typedUpgrade: WKNavigation?
+    /// The http load tried after that one failed, and the https address it stands in for.
+    private var plainTry: (load: WKNavigation?, from: URL)?
+    /// The address of the error page of a typed site, whose Try Again asks as typing it did.
+    var typedFailure: URL?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -1988,7 +1999,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// `freezesName` false for a row in a live folder: see `Pins.inLiveFolders`.
     package func restore(url: URL, home: URL?, parked: Parked, freezesName: Bool = true) {
         var parked = parked
-        if Crash.didCrashLastLaunch || parked.needsRecovery {
+        if parked.needsRecovery {
             // Restart/fallback recovery opens the saved URL when shown. Discard opaque
             // history before clearing the pause so neither selection nor the next save
             // can replay a POST from the interrupted page.
@@ -2019,8 +2030,8 @@ package struct TitleReveal: Equatable, Sendable {
     func open(_ url: URL, parked p: Parked?) {
         // Vane's own saved state: an internal page has nothing to recover or replay.
         if let page = VanePage(url) { routeVanePage(page, parked: p != nil && Prefs.suspendTabs); return }
-        if Crash.didCrashLastLaunch || p?.needsRecovery == true {
-            restore(url: url, home: homeURL, parked: p ?? Parked())
+        if let p, p.needsRecovery {
+            restore(url: url, home: homeURL, parked: p)
         } else if let p, Prefs.suspendTabs { park(url: url, p) } else { go(url) }
     }
 
@@ -2090,7 +2101,10 @@ package struct TitleReveal: Equatable, Sendable {
     func go(_ input: String) {
         guard let target = Search.url(for: input) else { return }
         editing = false
-        go(target)
+        let typed = HTTPSOnly.typed(input, target: target, profileID: profileID)
+        let before = navigationState.active
+        go(typed.url)
+        typedUpgrade = typed.upgraded && navigationState.active !== before ? navigationState.active : nil
     }
 
     /// Only ever over https — filling a saved password into a plaintext page hands it to
@@ -2670,6 +2684,9 @@ package struct TitleReveal: Equatable, Sendable {
         recordNavigationStage("provisional-accepted", navigation: navigation)
         #endif
         provisional = true
+        if displayingNavigationError, let typedFailure, w.url == typedFailure, navigation !== navigationState.simulated {
+            typedUpgrade = navigation
+        }
         retitleTask?.cancel()
         if var follow = followedSubmission {
             if follow.started(navigation) { followedSubmission = follow }
@@ -2774,7 +2791,9 @@ package struct TitleReveal: Equatable, Sendable {
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
         continuedWithoutWorker = false
         failedForm = provisionalForm
-        show(error, in: w, requested: provisionalTarget)
+        let first = navigation != nil && navigation === plainTry?.load ? plainTry?.from : nil
+        plainTry = nil
+        show(error, in: w, requested: provisionalTarget, typed: navigation === typedUpgrade, first: first)
     }
 
     /// Under memory pressure WebKit stops a site's service worker the moment its last page
@@ -2796,6 +2815,8 @@ package struct TitleReveal: Equatable, Sendable {
 
     package func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard ownsNavigation(navigation, in: w) else { return }
+        typedUpgrade = nil
+        plainTry = nil
         certificateNavigation = navigation
         certificateDestinationURL = w.url
         provisionalForm = nil   // the site has it
@@ -2806,7 +2827,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// loadSimulatedRequest, not loadHTMLString: it leaves the failed url in the address bar
     /// and in `location`, so the page's own Try Again button retries the right thing.
     /// `requested`: what was being loaded, for an error that names no URL.
-    func show(_ error: Error, in w: WKWebView, requested: URL? = nil) {
+    /// `typed`: it was what `typedUpgrade` loads.
+    /// `first`: the address tried before this one, which Try Again starts from.
+    func show(_ error: Error, in w: WKWebView, requested: URL? = nil, typed: Bool = false, first: URL? = nil) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         guard ErrorPage.shouldShow(error) else {
             // Nothing to draw and nothing coming: the navigation was cancelled — by a
@@ -2815,25 +2838,24 @@ package struct TitleReveal: Equatable, Sendable {
             Peek.dismissIfBlank(self)
             return
         }
-        let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        let failed = first ?? (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? requested ?? URL(string: address)
         guard let failed else { return }
+        // Only the address that was typed: a rule may have led the load to another one.
+        let typed = typed && failed.host == requested?.host
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
-        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
-        // A Wi-Fi network that wants a login first: this tab opens its login page. The check
-        // takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
-        let shown = (http ?? failed).host
-        CaptivePortal.check(after: error) { [weak self, weak w] portal in
-            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
-                  w.url?.host == shown else { return false }
-            self.portalChain = true
-            w.load(URLRequest(url: portal))
-            return true
-        }
+        let http = first == nil ? HTTPSOnly.downgradeOffer(after: error, url: failed, typed: typed, profileID: profileID) : nil
+        openPortal(after: error, in: w, shown: (http ?? failed).host)
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
+            // With the mode off nobody asked to be stopped: a typed name is tried on http, as in other browsers.
+            if typed, !HTTPSOnly.enabled {
+                plainTry = (w.load(URLRequest(url: http)), failed)
+                expectNavigation(plainTry?.load)
+                return
+            }
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: w))
@@ -2841,10 +2863,25 @@ package struct TitleReveal: Equatable, Sendable {
             expectNavigation(navigationState.simulated)
             return
         }
+        typedFailure = first ?? (typed ? failed : nil)
         // Exclude this exact simulated navigation, even if another load replaces it.
         navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: failed),
                                responseHTML: ErrorPage.html(for: error, url: failed))
         expectNavigation(navigationState.simulated)
+    }
+
+    /// A Wi-Fi network that wants a login first: this tab opens its login page. The check
+    /// takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
+    /// `certificate`: the load whose certificate is being asked about, which Go Back ends.
+    package func openPortal(after error: Error, in w: WKWebView, shown: String?, certificate: URL? = nil) {
+        CaptivePortal.check(after: error) { [weak self, weak w] portal in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
+                  w.url?.host == shown, certificate == nil || self.certificateNavigationURL == certificate else { return false }
+            self.portalChain = true
+            self.leaveAgreed = true   // the page let the failed navigation go already
+            w.load(URLRequest(url: portal))
+            return true
+        }
     }
 
     package func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
@@ -5004,7 +5041,9 @@ package struct Stash {
         // them — so its tabs come up in the order the folders draw them.
         restorePins(urls: pinned, parked: parked)
         let kept = Set(favourites + pinned)
-        let rest = urls.filter { !kept.contains($0) }
+        // The Space's own tabs all come back; only an address asked for gives way to its row.
+        let own = Set(space?.tabURLs ?? [])
+        let rest = urls.filter { own.contains($0) || !kept.contains($0) }
         // Today is a shape too — its folders are where a tidy puts its groups — so the tabs
         // are collected on the way past and handed the shape the Space was left in.
         let restoredToday = rest.map { url in

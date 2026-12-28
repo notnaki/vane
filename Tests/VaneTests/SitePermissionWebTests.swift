@@ -128,6 +128,18 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
+    /// `<a href="#" onclick="locate()">`, or a page that goes to its next step in the click that asks.
+    func testAPageThatChangesItsAddressAsItAsksIsStillAsked() async throws {
+        try await load("<p>Location request</p>")
+        let asking = try XCTUnwrap(recorder.mainFrame)
+        try await evaluate("history.pushState(null, '', '/media#')")
+        decision = try legacyLocation(frame: asking)
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertThirdButtonReturn)
+        let denied = await decision!.value
+        XCTAssertEqual(denied, .deny)
+    }
+
     func testLegacyLocationEmbeddedRequestCannotReuseSavedTopLevelAllow() async throws {
         let child = try server.url("/location-child", host: "localhost")
         server.pages["/location-child"] = "<p>Embedded location requester</p>"
@@ -232,6 +244,14 @@ import XCTest
         XCTAssertEqual(track, "live:false")
         XCTAssertEqual(tab.web.microphoneCaptureState, .active)
         XCTAssertTrue(DevicesHooks.inUse(tab.id), "a page that records is not unloaded in the background")
+    }
+
+    /// Only SPI tells that a page is given a window or the screen (`Tab.capturing`), and nothing
+    /// can be shared here: the question itself has to have an answer.
+    func testWebKitSaysWhetherAPageIsGivenTheScreen() async throws {
+        try await load("<p>First</p>")
+        XCTAssertEqual(tab.web.value(forKey: "_displayCaptureState") as? Int, 0)
+        XCTAssertFalse(tab.capturing)
     }
 
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {

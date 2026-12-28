@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import vane
+import VaneCore
 
 struct TabOrganizationSheet: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -18,8 +19,7 @@ struct TabOrganizationSheet: View {
 
     private func matches(_ row: TabOrganization.Row) -> Bool {
         (spaceFilter == nil || row.spaceID == spaceFilter)
-            && (query.isEmpty || (row.title + " " + row.url.absoluteString + " " + row.spaceName)
-                .localizedCaseInsensitiveContains(query))
+            && TextMatch.hasWords(of: query, in: [row.title, row.url.absoluteString, row.spaceName])
     }
     private var shown: [TabOrganization.Row] {
         let duplicates = Set(model.duplicateGroups.flatMap(\.rows).map(\.id))

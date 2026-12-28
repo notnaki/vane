@@ -2214,7 +2214,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                           kind: trailing) { target in
             // go() resolves bangs, urls and searches. Never assistants: this row says "Search".
             // A lone "?" is none of them, and must not leave an empty tab behind.
-            if Search.url(for: text) != nil { target().go(text) }
+            guard let url = Search.url(for: text),
+                  !ExternalApps.openTyped(url, profileID: store.profileID, isPrivate: store.isPrivate) else { return }
+            target().go(text)
         }
     }
 

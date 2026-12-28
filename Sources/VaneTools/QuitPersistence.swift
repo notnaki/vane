@@ -21,9 +21,10 @@ import vane
         // An undoable delete still on its toast is accepted intent: run it now, and
         // treat a failure like any other unsaved change rather than quitting silently.
         if !(await PasswordsHooks.finishPendingDeletionForQuit(passwordDeleteFailures)) { succeeded = false }
-        if !(await AppIcon.flushPersistence()) { succeeded = false }
+        // Not a loss: someone else's copy of the app can't take an icon, and each quit warned of it.
+        _ = await AppIcon.flushPersistence()
         await PerformanceLog.shared.saveNow()
-        if !(await SyncHooks.finishICloud()) { succeeded = false }
+        await SyncHooks.finishICloud()
         await UpdaterHooks.markHealthyLaunch()
         if succeeded && !discarding {
             if !(await Crash.markCleanAsync()) { succeeded = false }

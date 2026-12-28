@@ -76,7 +76,7 @@ The main frame receives a random document token at document start in a separate
 `WKContentWorld`. The page cannot replace that token from its own JavaScript world.
 Vane records the tab generation and requesting window synchronously in WebKit’s
 delegate callback before scheduling work. It reads the token in the requesting main
-frame, checks its initial URL, and validates the token before using a remembered answer
+frame and validates it before using a remembered answer
 and after the user answers a popover. The captured generation is checked before and after
 asynchronous evaluation. A tab generation invalidates outstanding requests on provisional navigation,
 commit, release, and WebContent process termination. The frame may survive a
@@ -109,8 +109,9 @@ in a page that already asked as it loaded; set Location to Allow in Site Control
 Any answer, or a change or reset in Site Controls, ends that. Camera and microphone ask
 each time.
 
-A pending popover leaves browser navigation available. A busy window rejects a second
-permission prompt; other windows remain usable. While a popover is pending, Vane checks
+A pending popover leaves browser navigation available. A second camera, microphone, location
+or other request in the same window waits until the first is answered, and takes its answer
+if it asked for the same; other windows remain usable. While a popover is pending, Vane checks
 its owner and main document every 150 ms, cancelling on replacement, hiding, window
 transfer, or closure. Explicit lifecycle events and task cancellation also cancel it.
 Closing a prompt’s window cancels that prompt without forgetting capture ownership for
@@ -239,7 +240,10 @@ The page script is trusted with nothing. Every message is checked again natively
   for Web Serial; a request posted straight to the bridge without one is refused. One
   picker per tab at a time, as a sheet on the tab's window, only for the page on screen
   and only when the origin asking is the one in the address bar. `requestPermission`
-  needs a gesture too, and one click is good for one picker or one question.
+  needs a gesture too, and one click is good for one picker or one question. As in Chrome,
+  picking a file or folder counts as the click for one question about it in the next five
+  seconds, so a site can save into a folder as soon as you pick it. Requests for the same
+  pick made while its question is up share the answer.
 - **What.** The page holds an opaque token per pick and names, never paths. Every
   operation resolves the entry again with `realpath` and refuses anything that lands
   outside the picked file or folder: no `/`, `.` or `..` in names, links that lead out

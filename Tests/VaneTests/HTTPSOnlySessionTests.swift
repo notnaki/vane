@@ -107,6 +107,31 @@ import XCTest
                        "pages that keep sending each other back to http are a loop")
     }
 
+    func testANameTypedWithoutASchemeIsOfferedHTTPWhenHTTPSDoesNotAnswer() throws {
+        func typed(_ text: String) throws -> (url: URL, upgraded: Bool) {
+            HTTPSOnly.typed(text, target: try XCTUnwrap(Search.url(for: text)), profileID: normal)
+        }
+        func offered(typed: Bool) -> URL? { HTTPSOnly.downgradeOffer(after: timeout, url: https, typed: typed, profileID: normal, now: now) }
+        let name = try typed("probe.example/path")
+        XCTAssertEqual(name.url, https)
+        XCTAssertTrue(name.upgraded)
+        XCTAssertFalse(try typed("https://probe.example/path").upgraded, "https was asked for by name")
+        XCTAssertFalse(try typed("github.com").upgraded, "it asked for https only")
+        XCTAssertFalse(try typed("two words").upgraded, "the search engine was not typed")
+        XCTAssertEqual(offered(typed: true), http)
+        XCTAssertNil(offered(typed: false), "another load of the site was never upgraded")
+        HTTPSOnly.enabled = false
+        XCTAssertNil(offered(typed: true), "a server that never answers is not waited for twice")
+        let refused = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)
+        XCTAssertEqual(HTTPSOnly.downgradeOffer(after: refused, url: https, typed: true, profileID: normal, now: now), http)
+        HTTPSOnly.enabled = true
+        HTTPSOnly.allow(host: "probe.example", profileID: normal)
+        XCTAssertEqual(try typed("probe.example/path").url, http, "already agreed to")
+        HTTPSOnly.forget(host: "probe.example", profileID: normal)
+        HTTPSOnly.noteCommitted(https, profileID: normal, now: now)
+        XCTAssertNil(offered(typed: true), "it has a page on https")
+    }
+
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {
         for (source, destination) in isolationPairs {
             HTTPSOnly.forgetLoopState()

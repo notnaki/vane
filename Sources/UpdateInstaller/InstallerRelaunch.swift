@@ -43,8 +43,19 @@ enum InstallerRelaunch {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
             let reply = Reply()
-            NSWorkspace.shared.openApplication(at: target, configuration: configuration) { app, error in
-                reply.finish(app, error)
+            // Clicked in the Dock, or sent a link, while the check above ran: it is open again.
+            // A second copy would find the first one's locks and say the update can't be finished.
+            if let open = NSWorkspace.shared.runningApplications.first(where: {
+                !$0.isTerminated && $0.bundleURL?.standardizedFileURL == target.standardizedFileURL
+                    && BundleReplacement.processStart($0.processIdentifier) != nil
+                    // Not an old copy still open: its file was moved aside.
+                    && BundleReplacement.executing(target.appendingPathComponent("Contents/MacOS/Vane"), pid: $0.processIdentifier)
+            }) {
+                reply.finish(open, nil)
+            } else {
+                NSWorkspace.shared.openApplication(at: target, configuration: configuration) { app, error in
+                    reply.finish(app, error)
+                }
             }
             let deadline = Date().addingTimeInterval(30)
             while reply.read() == nil, Date() < deadline {

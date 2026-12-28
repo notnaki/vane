@@ -101,9 +101,10 @@ targets:
         # Websites ask through WebKit; iOS shows these when a page requests access.
         NSCameraUsageDescription: Vane uses the camera to scan QR codes, and when a website you're visiting asks to use it.
         NSMicrophoneUsageDescription: A website you're visiting wants to use your microphone.
+        NSSpeechRecognitionUsageDescription: A website you're visiting wants to turn your speech into text.
         NSLocationWhenInUseUsageDescription: A website you're visiting wants to know your location.
         NSPhotoLibraryAddUsageDescription: Vane saves images you choose to your photo library.
-        NSFaceIDUsageDescription: Websites can use Face ID to sign you in with a passkey.
+        NSFaceIDUsageDescription: Vane uses Face ID to open the folders you lock, and websites can use it to sign you in with a passkey.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.notnaki.vane.iphone

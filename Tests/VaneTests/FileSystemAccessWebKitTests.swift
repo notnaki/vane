@@ -135,6 +135,21 @@ import XCTest
         XCTAssertEqual(try String(contentsOfFile: folder + "/99.txt", encoding: .utf8), "99")
     }
 
+    func testAFolderJustPickedAsksWhenThePageSavesIntoIt() async throws {
+        let tab = try await load("/fsa")
+        let saved = try await js(tab, """
+            const folder = await showDirectoryPicker();
+            await Promise.all(['export.txt', 'b.txt', 'c.txt'].map(async name => {
+              const writer = await (await folder.getFileHandle(name, { create: true })).createWritable();
+              await writer.write('exported'); await writer.close();
+            }));
+            return 'saved';
+            """)
+        XCTAssertEqual(saved, "saved")
+        XCTAssertEqual(prompts, ["edit project"], "one question for all of them")
+        XCTAssertEqual(try String(contentsOfFile: folder + "/export.txt", encoding: .utf8), "exported")
+    }
+
     func testABufferUsedAgainDuringALongWriteIsSavedAsItWas() async throws {
         let target = URL(fileURLWithPath: folder + "/export.bin")
         picks = [target]
@@ -190,6 +205,7 @@ import XCTest
         XCTAssertTrue(disk.enumerated().allSatisfy { $0.element == UInt8(truncatingIfNeeded: $0.offset * 13) })
 
         picks = [target, URL(fileURLWithPath: folder + "/readme.txt")]
+        answer = .abort
         let read = try await js(tab, """
             const [handle, other] = await showOpenFilePicker({ multiple: true });
             window.opened = other;
@@ -203,6 +219,7 @@ import XCTest
             """)
         // The saved file is the same pick as before, so it keeps this page's edit grant.
         XCTAssertEqual(read, "true drawing.excalidraw true granted prompt NotAllowedError", "an opened file is read-only until asked")
+        answer = .alertFirstButtonReturn
         let saving = try await js(tab, "return opened.createWritable().then(async w => { await w.abort(); return 'writable'; }, error => error.name);")
         XCTAssertEqual(saving, "writable", "Saving asks for edit access by itself when there is a click to ask on")
     }
@@ -249,8 +266,9 @@ import XCTest
             const second = await showOpenFilePicker().then(() => 'picked', error => error.name);
             return [before, chained, second].join(' ');
             """)
-        XCTAssertEqual(denied, "NotAllowedError SecurityError SecurityError", "one click is one picker or one question")
+        XCTAssertEqual(denied, "NotAllowedError SecurityError SecurityError", "one click is one picker, and a pick is one question about it")
         XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(prompts.count, 1)
         let later = try await js(tab, "return dir.requestPermission({ mode: 'readwrite' });")
         XCTAssertEqual(later, "prompt")
         answer = .alertThirdButtonReturn
@@ -260,7 +278,7 @@ import XCTest
             return [await dir.queryPermission({ mode: 'readwrite' }), await dir.requestPermission({ mode: 'readwrite' })].join(' ');
             """)
         XCTAssertEqual(remembered, "denied denied", "Don't Allow is remembered for this document")
-        XCTAssertEqual(prompts.count, 2, "and not asked again")
+        XCTAssertEqual(prompts.count, 3, "and not asked again")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/new.txt"))
     }
 

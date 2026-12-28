@@ -155,6 +155,7 @@ final class WebAppRulesTests: XCTestCase {
                               ("https://linear.app/go?to=https://site.example%5C.linear.app/", false), ("https://linear.app/go?to=https%253A%252F%252Fother.example", false)] {
             XCTAssertEqual(WebAppRules.signsIn(u("https://site.example/?client_id=1"), scope: u("https://linear.app/"), redirectedFrom: u(from)), stays, from)
         }
+        XCTAssertFalse(WebAppRules.asksToSignIn(u("https://twitter.com/intent/tweet?url=https%3A%2F%2Flinear.app%2Fa")), "sharing the app's page")
         for (link, scope) in [("https://login.linear.app/", "https://linear.app/"), ("https://accounts.google.com/x", "https://www.youtube.com/")] {
             XCTAssertNil(WebAppRules.ownLink(u(link), sentTo: u("https://idp.example/?SAMLRequest=1"), scope: u(scope)), link)
         }

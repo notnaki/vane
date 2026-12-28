@@ -127,7 +127,7 @@ import WebKit
     /// actively put it back.
     static func apply(to tab: Tab) {
         guard zoomable(tab), let url = tab.currentURL else { return }
-        tab.web.pageZoom = level(for: url, profile: tab.profileID)
+        tab.web.pageZoom = isPDF(tab) ? normal : level(for: url, profile: tab.profileID)
         tab.zoom = tab.web.pageZoom      // the pill's chip
     }
 
@@ -135,6 +135,12 @@ import WebKit
     /// natively: asking `tab.web` for them would build a WKWebView nothing shows, and
     /// `set` would file a level under a host like "settings".
     static func zoomable(_ tab: Tab) -> Bool { tab.easelID == nil && tab.vanePage == nil }
+
+    /// A PDF is enlarged on its own, as in Chrome and Safari: it opens to fit the window, and
+    /// making its small print readable says nothing about the pages of the site it came from.
+    private static func isPDF(_ tab: Tab) -> Bool {
+        tab.navigationState.suggestedFilename(for: tab.currentURL) != nil
+    }
 
     /// The level is the site's, so every open page of that site in the profile takes it,
     /// not only the tab the command came from. Live pages only: a parked one reads its
@@ -144,7 +150,7 @@ import WebKit
         var seen = Set<ObjectIdentifier>([ObjectIdentifier(tab)])
         for store in TabStore.all where store.profileID == tab.profileID && store.isPrivate == tab.isPrivate {
             for other in store.everyTab where seen.insert(ObjectIdentifier(other)).inserted {
-                guard zoomable(other), let web = other.existingWeb,
+                guard zoomable(other), !isPDF(other), let web = other.existingWeb,
                       let at = other.currentURL, Zoom.host(for: at) == host else { continue }
                 web.pageZoom = level
                 other.zoom = level
@@ -161,7 +167,11 @@ import WebKit
 
     /// Actual Size. Persisting 100% is defined as *forgetting* the site (see `set`), so
     /// this is also how a user removes an entry without opening any list.
-    package static func reset(_ tab: Tab)   { move(tab) { _ in normal } }
+    package static func reset(_ tab: Tab) {
+        move(tab) { _ in normal }
+        // A page enlarged with a pinch is not at its actual size either.
+        if zoomable(tab), let web = tab.existingWeb, web.magnification != 1 { web.magnification = 1 }
+    }
 
     /// An extension's `tabs.setZoom`, where 0 is the default, as in Chrome.
     static func set(_ level: Double, on tab: Tab) {
@@ -173,7 +183,7 @@ import WebKit
         let level = next(web.pageZoom)
         web.pageZoom = level
         tab.zoom = level                 // the pill's chip
-        guard let url = tab.currentURL else { return }
+        guard let url = tab.currentURL, !isPDF(tab) else { return }
         set(level, for: url, profile: tab.profileID)
         propagate(Zoom.level(for: url, profile: tab.profileID), from: tab, url: url)
     }

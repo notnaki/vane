@@ -203,6 +203,27 @@ import XCTest
         XCTAssertEqual(SitePermissions.effective(scope: s, type: .camera), true)
     }
 
+    func testASecondQuestionWaitsItsTurnAndTheSameOneTakesTheAnswer() async throws {
+        let host = window(), id = tabID(), s = scope()
+        func ask(_ type: SitePermissions.Kind) -> Task<WKPermissionDecision, Never> {
+            Task { await SitePermissions.request(scope: s, type: type, tabID: id, window: host, isCurrent: { true }) }
+        }
+        let microphone = ask(.microphone)
+        let first = try await waitForPrompt(host)
+        let again = ask(.microphone), location = ask(.location)
+        try await Task.sleep(for: .milliseconds(50))
+        first.finish(.alertFirstButtonReturn)
+        let allowed = await microphone.value, same = await again.value
+        XCTAssertEqual(allowed, .grant)
+        XCTAssertEqual(same, .grant)
+        let second = try await waitForPrompt(host)
+        XCTAssertEqual(second.messageText, "Allow permission.example:8443 to access your location?")
+        second.finish(.alertThirdButtonReturn)
+        let denied = await location.value
+        XCTAssertEqual(denied, .deny)
+        XCTAssertEqual(SitePermissions.remembered(scope: s, type: .location), false)
+    }
+
     func testClosingWindowCancelsPendingPopup() async throws {
         let host = window(), id = tabID(), s = scope()
         var result: WKPermissionDecision?

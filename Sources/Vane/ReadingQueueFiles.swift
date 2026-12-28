@@ -52,11 +52,12 @@ package enum ReadingQueueFiles {
     static func articleFiles(_ url: URL) throws -> [URL] {
         try check(url, directory: true)
         var files: [URL] = []
-        for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
+        // Not a .DS_Store, which the Finder leaves in a folder looked at: it stopped every backup.
+        for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
             if child.lastPathComponent == "article.json" { try check(child, directory: false); files.append(child) }
             else if child.lastPathComponent == "images" {
                 try check(child, directory: true)
-                let images = try FileManager.default.contentsOfDirectory(at: child, includingPropertiesForKeys: nil)
+                let images = try FileManager.default.contentsOfDirectory(at: child, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
                 guard images.count <= 20 else { throw ReadingQueueFailure.tooLarge }
                 for image in images {
                     guard ReadingArticleCodec.resourceName(image.lastPathComponent) else { throw ReadingQueueFailure.invalid("Unexpected saved image filename.") }
@@ -71,11 +72,11 @@ package enum ReadingQueueFiles {
         let queue = root(in: directory)
         guard exists(queue) else { return [] }
         var names: [String] = []
-        for profile in try FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil) {
+        for profile in try FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
             if profile.lastPathComponent == ".staging" { continue }
             guard let id = canonicalUUID(profile.lastPathComponent), id != Profile.incognito.id else { throw ReadingQueueFailure.invalid("Invalid reading queue profile folder.") }
             try check(profile, directory: true)
-            for article in try FileManager.default.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil) {
+            for article in try FileManager.default.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
                 guard canonicalUUID(article.lastPathComponent) != nil else { throw ReadingQueueFailure.invalid("Invalid saved article folder.") }
                 for file in try articleFiles(article) {
                     let name = "ReadingQueue/\(profile.lastPathComponent)/\(article.lastPathComponent)/" + (file.deletingLastPathComponent() == article ? file.lastPathComponent : "images/" + file.lastPathComponent)
@@ -126,7 +127,7 @@ package enum ReadingQueueFiles {
     }
     package static func validateBackup(files: [String: Data], profileIDs: Set<UUID>) throws -> [UUID: Int] {
         struct Key: Hashable { var profile: UUID; var article: UUID }
-        var groups: [Key: [String]] = [:], counts: [UUID: Int] = [:], sources: [UUID: Set<String>] = [:]
+        var groups: [Key: [String]] = [:], counts: [UUID: Int] = [:]
         for name in files.keys where name.hasPrefix("ReadingQueue/") {
             guard let identity = parseOwnedName(name), profileIDs.contains(identity.profileID) else { throw ReadingQueueFailure.invalid("A saved article belongs to an unknown profile.") }
             groups[Key(profile: identity.profileID, article: identity.articleID), default: []].append(name)
@@ -138,7 +139,6 @@ package enum ReadingQueueFiles {
             var images: [String: Data] = [:]
             for name in names where name != prefix + "article.json" { images[URL(fileURLWithPath: name).lastPathComponent] = files[name] }
             try ReadingArticleCodec.validate(.init(article: article, images: images))
-            guard sources[key.profile, default: []].insert(article.sourceURL).inserted else { throw ReadingQueueFailure.invalid("This profile contains duplicate saved article URLs.") }
             counts[key.profile, default: 0] += 1
             guard counts[key.profile, default: 0] <= ReadingArticleCodec.articleLimit else { throw ReadingQueueFailure.tooLarge }
         }
@@ -155,15 +155,17 @@ package enum ReadingQueueFiles {
         let queue = root(in: directory)
         guard exists(queue) else { return }
         let fm = FileManager.default
+        // One the Finder left its .DS_Store in is empty too.
+        func empty(_ folder: URL) throws -> Bool { try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).isEmpty }
         for profile in try fm.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil) where canonicalUUID(profile.lastPathComponent) != nil {
             try check(profile, directory: true)
             for article in try fm.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil) where canonicalUUID(article.lastPathComponent) != nil {
                 try check(article, directory: true)
                 let images = article.appendingPathComponent("images")
-                if exists(images) { try check(images, directory: true); if try fm.contentsOfDirectory(atPath: images.path).isEmpty { try fm.removeItem(at: images) } }
-                if try fm.contentsOfDirectory(atPath: article.path).isEmpty { try fm.removeItem(at: article) }
+                if exists(images) { try check(images, directory: true); if try empty(images) { try fm.removeItem(at: images) } }
+                if try empty(article) { try fm.removeItem(at: article) }
             }
-            if try fm.contentsOfDirectory(atPath: profile.path).isEmpty { try fm.removeItem(at: profile) }
+            if try empty(profile) { try fm.removeItem(at: profile) }
         }
     }
 }

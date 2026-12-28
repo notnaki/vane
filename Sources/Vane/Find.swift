@@ -54,6 +54,8 @@ import WebKit
     /// happened to land last — "1 of 2", from the "b" nobody meant to search for. Every run
     /// takes a ticket, and a run whose ticket has been superseded writes nothing.
     private var generation = 0
+    /// A search has moved the page's selection since the last `clearHighlight`.
+    private var searched = false
     private let counter = FindMatchCounter()
 
     // MARK: Sessions
@@ -207,6 +209,7 @@ import WebKit
                 && tab.readingDocumentGeneration == document
         }
         guard current() else { return false }
+        searched = true
         let hit = await tab.find(text, forward: forward)
         guard current() else { return false }
         guard hit else {
@@ -267,6 +270,10 @@ import WebKit
         missed = nil
         count = 0
         index = 0
+        // Nothing searched for has marked nothing: what is selected there is the user's own, and
+        // without its caret an editor such as Gmail's takes no more typing.
+        guard searched else { return }
+        searched = false
         guard let web = tab?.existingWeb else { return }
         let hideFindUI = NSSelectorFromString("_hideFindUI")
         if web.responds(to: hideFindUI) { web.perform(hideFindUI) }
@@ -477,7 +484,11 @@ private struct FindBarBody: View {
         .barColorScheme()
         // ⌘F over a bar that is already up re-searches what is in it, so the query the
         // session remembers is what the field opens with — selected, ready to be replaced.
+        // Not while you are writing on the page: a search would take the caret from there, for
+        // words you may not be after. Return finds them.
         .onAppear {
+            // ⌘G opened the bar with a search of its own (`advance`): that stays set.
+            if !session.query.isEmpty, tab.editableFocused { session.stepping = true }
             text = session.query
             ready = true
         }

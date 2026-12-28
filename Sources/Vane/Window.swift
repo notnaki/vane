@@ -996,14 +996,35 @@ final class TrafficLightRest: NSView {
         while let here = window {
             if WebsitePopupWindow.owns(here) { return nil }
             if let store = TabStore.all.first(where: { $0.window === here }) { return store }
-            window = here.sheetParent ?? here.parent
+            window = behind(here)
         }
         return main
     }
 
+    /// The window `window` belongs to: the one it hangs off, or for a page in full screen, which
+    /// WebKit shows in a window of its own, the one it was taken from.
+    private static func behind(_ window: NSWindow) -> NSWindow? {
+        if let parent = window.sheetParent ?? window.parent { return parent }
+        guard let page = window.firstResponder as? WKWebView,
+              let home = WebHost.fullScreenPicture(of: page)?.window, home !== window else { return nil }
+        return home
+    }
+
     /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
     /// whose opener ⌘D, ⌃⇥ or ⇧⌘K must not touch.
-    package static var commandTarget: TabStore? { overWebsitePopup ? nil : main }
+    package static var commandTarget: TabStore? {
+        guard !overWebsitePopup else { return nil }
+        // Not only `main`: another window may stand in front of the one a full-screen video is from.
+        if let store = current, !store.isLittle, !store.isParked { return store }
+        return main
+    }
+
+    /// The tab whose page fills the key window's screen, which its own window may have left since.
+    package static var fullScreenTab: Tab? {
+        guard let page = NSApp.keyWindow?.firstResponder as? WKWebView,
+              WebHost.fullScreenPicture(of: page) != nil else { return nil }
+        return TabStore.all.lazy.flatMap(\.everyTab).first { $0.existingWeb === page } ?? WebsitePopupWindow.tab(showing: page)
+    }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,
     /// where `current` is nil on purpose.
@@ -1015,7 +1036,7 @@ final class TrafficLightRest: NSView {
         var window = NSApp.keyWindow
         while let here = window {
             if WebsitePopupWindow.owns(here) { return true }
-            window = here.sheetParent ?? here.parent
+            window = behind(here)
         }
         return false
     }
@@ -3143,8 +3164,10 @@ extension TabStore {
                     entry.state = row.state?.base64EncodedString()
                     return entry
                 } }
-                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected, frames: frames) else { return false }
-                return RecoverySnapshots.write(data, to: destination, valid: readable)
+                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected, frames: frames),
+                      RecoverySnapshots.write(data, to: destination, valid: readable) else { return false }
+                written.insert(destination)
+                return true
             }
             if background {
                 if !SessionPersistence.shared.enqueue(file: destination, write) { succeeded = false }
@@ -3153,6 +3176,9 @@ extension TabStore {
         }
         return succeeded
     }
+
+    /// The session files this run has written. On the persistence lane only.
+    nonisolated(unsafe) private static var written = Set<URL>()
 
     /// Returns false when there was nothing to restore, so the caller opens a fresh window.
     @discardableResult
@@ -3166,9 +3192,13 @@ extension TabStore {
             for profile in profiles where !closed.contains(profile.id) { if restore(profile: profile) { restored = true } }
             return restored || closed.contains(manager.active.id) && restore(profile: manager.active)
         }
-        guard let loaded = load(file(profile.id)) else { return false }
+        let source = file(profile.id)
+        // The run that crashed left this file: its pages open fresh. One this run has written since
+        // (its window was closed, and is opened again) is as good as after a quit.
+        let crashed = Crash.didCrashLastLaunch && !SessionPersistence.shared.sync { written.contains(source) }
+        guard let loaded = load(source) else { return false }
         let snapshot = loaded.snapshot
-        let recoveringFile = loaded.recoveringFile
+        let recoveringFile = loaded.recoveringFile || crashed
         let wasRestoring = restoring
         restoring = true
         defer { restoring = wasRestoring }
@@ -3204,7 +3234,7 @@ extension TabStore {
                                      session: identified ? normalizedEntries(entries) : nil,
                                      selected: selected.indices.contains(i) ? selected[i] : nil,
                                      frame: snapshot.frames.indices.contains(i) ? snapshot.frames[i] : nil,
-                                     restoringLegacySession: !identified, recoveringSession: recoveringFile || Crash.didCrashLastLaunch)
+                                     restoringLegacySession: !identified, recoveringSession: recoveringFile)
             // After the window exists, because a split is named by its panes' urls and the
             // tabs that carry them are made by `TabStore.init`.
             store.applySplits(saved.indices.contains(i) ? saved[i] : [])

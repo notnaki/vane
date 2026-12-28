@@ -166,6 +166,33 @@ import XCTest
         XCTAssertNil(tab.failedForm)
     }
 
+    /// A typed name whose server is down on both: Try Again asked http ever after.
+    func testATypedNameThatFailsOnBothIsTriedAgainOnBoth() async throws {
+        let suite = "vane.plain-try-tests.\(UUID())", original = HTTPSOnly.defaults
+        HTTPSOnly.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { HTTPSOnly.defaults = original; UserDefaults.dropScratchSuite(suite) }
+        HTTPSOnly.enabled = false
+        let typed = try XCTUnwrap(URL(string: "https://127.0.0.1:2/")), http = try XCTUnwrap(URL(string: "http://127.0.0.1:2/"))
+        try await load("/one")
+        tab.show(URLError(.cannotConnectToHost), in: tab.web, requested: typed, typed: true)
+        XCTAssertEqual(tab.web.url, http)
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading }
+        XCTAssertEqual(tab.web.url, typed)
+        var asked: [URL?] = []
+        let watch = tab.web.observe(\.url, options: [.new]) { web, _ in MainActor.assumeIsolated { asked.append(web.url) } }
+        defer { watch.invalidate() }
+        _ = try await tab.web.evaluateJavaScript("setTimeout(() => location.reload()); 0")
+        try await compatibilityWait { asked.contains(http) }
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading && self.tab.web.url == typed }
+        XCTAssertEqual(tab.typedFailure, typed, "the next Try Again asks for both as well")
+        tab.go(try XCTUnwrap(URL(string: "http://localhost:2/")))
+        XCTAssertEqual(tab.typedFailure, typed, "the error page stands until another page comes")
+        tab.go(typed)
+        XCTAssertNil(tab.typedFailure, "https was asked for by name")
+        tab.show(URLError(.notConnectedToInternet), in: tab.web, requested: typed, typed: true)
+        XCTAssertEqual(tab.typedFailure, typed, "back online, the site may be one without https")
+    }
+
     /// Under memory pressure WebKit stops a site's service worker as soon as its last page
     /// goes, which a cross-site redirect does mid-load: the load fails with an error that
     /// names no URL. That left a blank tab with an empty address and nothing to reload.

@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import ImageIO
+import VaneCore
 
 package enum ReadingQueueFailure: LocalizedError {
     case privateBrowsing, unsupported, staleCapture, missing, futureVersion, tooLarge
@@ -195,11 +196,9 @@ package enum ReadingArticleCodec {
     }
     static func matches(_ article: ReadingArticle, query: String) -> Bool {
         // Each word somewhere, in any order, as `Library.matches` has it.
-        let words = query.split(whereSeparator: \.isWhitespace)
+        let words = TextMatch.fold(query).split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return true }
-        let fields = [article.title, article.sourceURL, article.byline, plainText(article)]
-        return words.allSatisfy { word in
-            fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
+        let text = TextMatch.fold([article.title, article.sourceURL, article.byline, plainText(article)].joined(separator: "\n"))
+        return words.allSatisfy { text.contains($0) }
     }
 }

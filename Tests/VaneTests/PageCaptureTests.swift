@@ -56,6 +56,16 @@ import XCTest
         XCTAssertEqual(pictures.asked, 1)
     }
 
+    /// WebKit's PDF of it has two pages.
+    func testAWholePageTallerThanOnePDFPageIsCaptured() async throws {
+        TestEnvironment.prepare()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        web.loadHTMLString("<!doctype html><body style='margin:0;height:20000px'>", baseURL: nil)
+        try await compatibilityWait { !web.isLoading }
+        let image = try await PageCapture.fullPage(in: web)
+        XCTAssertEqual(image.size.height, 20_000)
+    }
+
     private func visiblePage(isPrivate: Bool = true) async throws -> (TabStore, Tab, NSWindow) {
         TestEnvironment.prepare()
         // XCTest pumps WebKit completions for these direct API/responder regressions.

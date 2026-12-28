@@ -43,6 +43,13 @@ import VaneCore
         XCTAssertEqual(Search.url(for: "about:blank")?.absoluteString, "about:blank")
     }
 
+    func testATypedAddressForAnotherAppIsNotLoadedInATab() throws {
+        for (text, taken) in [("https://example.com", false), ("about:blank", false), ("vane-test-nothing-opens-this://x", true)] {
+            let url = try XCTUnwrap(Search.url(for: text))
+            XCTAssertEqual(ExternalApps.openTyped(url, profileID: UUID(), isPrivate: false), taken, text)
+        }
+    }
+
     func testAnEncodedInternationalNameIsAnAddress() {
         XCTAssertTrue(AddressText.looksLikeHost("xn--e1afmkfd.xn--p1ai"))
         XCTAssertFalse(AddressText.looksLikeHost("release 6.x2"))

@@ -102,7 +102,7 @@ import WebKit
     }
 
     /// Every page a quit takes down.
-    static var everyPage: [Tab] { unique(TabStore.all.flatMap(\.everyTab) + WebsitePopupWindow.live.map(\.tab)) }
+    package static var everyPage: [Tab] { unique(TabStore.all.flatMap(\.everyTab) + WebsitePopupWindow.live.map(\.tab)) }
 
     static func unique(_ pages: [Tab]) -> [Tab] {
         var seen = Set<ObjectIdentifier>()

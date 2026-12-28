@@ -39,6 +39,7 @@ The iOS app keeps its tabs, history, bookmarks, archived tabs, Spaces, favourite
 - **Translate Page:** uses Apple's on-device Translation framework. Page text is translated on the device; iOS may download language packs from Apple the first time you use a language.
 - **Downloads** are saved to Vane's own folder in the Files app (On My iPhone › Vane › Downloads) and stay there until you delete them.
 - **Camera:** used only while you scan a QR code, or when a website you're visiting asks for it and you allow it. Vane doesn't record or keep camera images. Microphone and location are likewise only passed to a website you allow.
+- **Speech recognition:** a website you let use the microphone can ask iOS to turn your speech into text, Incognito included. iOS asks you first. Apple's speech recognition does the work and may send the audio to Apple.
 - **Importing a Mac backup** reads the `.vanebackup` file you pick, on the device. The phone never signs in to GitHub; Live Folders arrive as a read-only copy.
 - **Widgets and shortcuts** only open Vane; they show no browsing data.
 

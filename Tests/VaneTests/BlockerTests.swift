@@ -213,6 +213,28 @@ extension BlockerTests {
         XCTAssertTrue(BlockerStatus.shared.message.contains("Previous working rules"))
     }
 
+    /// Reading and converting every list again takes seconds: the first pages of a launch have the last rules until then.
+    func testALaunchUsesTheLastRulesUntilTheListsAreReadAgain() async throws {
+        let defaults = UserDefaults.vane, saved = defaults.object(forKey: "blockerLists")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer {
+            defaults.set(saved, forKey: "blockerLists")
+            try? FileManager.default.removeItem(at: file)
+        }
+        try "||before.example^".write(to: file, atomically: true, encoding: .utf8)
+        defaults.set([file.path], forKey: "blockerLists")
+        await withCheckedContinuation { continuation in Blocker.refresh(completion: { continuation.resume() }) }
+        let before: [String] = try XCTUnwrap(Blocker.compiled).map { $0.identifier! }
+        try "||after.example^".write(to: file, atomically: true, encoding: .utf8)
+        Blocker.refreshState = BlockerRefreshState() // As a launch starts.
+        Blocker.refresh()
+        let deadline = Date().addingTimeInterval(10)
+        while Blocker.compiled == nil, Date() < deadline { await Task.yield() }
+        XCTAssertEqual(Blocker.compiled?.map { $0.identifier! }, before)
+        await withCheckedContinuation { continuation in Blocker.refresh(completion: { continuation.resume() }) }
+        XCTAssertNotEqual(Blocker.compiled?.map { $0.identifier! }, before)
+    }
+
     func testPrivateRuleCacheIsSeparateAndSweepingPreservesLiveOwners() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

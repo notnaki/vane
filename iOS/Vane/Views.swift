@@ -182,6 +182,7 @@ struct RootView: View {
             // Another page, or the tabs, now fill the screen: VoiceOver starts there, not where the old one's focus was.
             // Under the search sheet (its Incognito switch changes the page too) it stays in the sheet.
             if browser.editing == nil, !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+            Task { focusPage() }
         }
         // The sheet is down, and what was hidden under it is back.
         .onChange(of: raised) { if !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) } }
@@ -203,7 +204,10 @@ struct RootView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             closes += 1
             let close = closes
-            Task { withAnimation(Look.keyboard) { raised = false } completion: { if browser.editing == nil, close == closes { searching = false } } }
+            Task {
+                withAnimation(Look.keyboard) { raised = false } completion: { if browser.editing == nil, close == closes { searching = false } }
+                focusPage()
+            }
         }
         .blur(radius: Frost.shared.sheets > 0 ? 18 : 0)
         .animation(.easeOut(duration: 0.3), value: Frost.shared.sheets > 0)
@@ -247,11 +251,24 @@ struct RootView: View {
         withAnimation(Look.keyboard) { raised = true }
     }
 
-    private func search() {
-        // Not over a link that just came in from another app, an open menu, or any sheet or dialog.
-        let presenting = UIApplication.shared.connectedScenes.contains {
+    /// As in Safari on an iPad with a keyboard: the space bar and arrows scroll the page you just came to,
+    /// and its own field takes what you type, with no click on the page first. WebKit brings up no
+    /// on-screen keyboard for this. A turn after the change: the search field has let go, and the page is in.
+    private func focusPage() {
+        guard UIDevice.current.userInterfaceIdiom == .pad, browser.editing == nil, !presenting,
+              let tab = browser.selected, tab.reading == nil else { return }
+        tab.webView.becomeFirstResponder()
+    }
+
+    /// Any sheet or dialog is up.
+    private var presenting: Bool {
+        UIApplication.shared.connectedScenes.contains {
             ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController != nil
         }
+    }
+
+    private func search() {
+        // Not over a link that just came in from another app, an open menu, or any sheet or dialog.
         guard browser.editing == nil, !menu, !presenting, browser.selected?.isFullscreen != true,
               Date.now.timeIntervalSince(browser.externalOpen ?? .distantPast) > 3 else { return }
         browser.editing = .newTab
@@ -1061,6 +1078,7 @@ struct SearchSheet: View {
     @State private var picked: Match?
     @State private var field: UITextField?
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
     private var text: String { browser.query }
 
     var body: some View {
@@ -1150,7 +1168,8 @@ struct SearchSheet: View {
         .background { Button("Close") { if !composing { browser.editing = nil } }.keyboardShortcut(.cancelAction).hidden() }
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
-        .onChange(of: browser.externalOpen) { scanning = false }
+        // A widget's New Search with this one already open starts over too; a link has closed it by now.
+        .onChange(of: browser.externalOpen) { scanning = false; begin() }
         .onChange(of: text) { picked = nil }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
@@ -1233,6 +1252,8 @@ struct SearchSheet: View {
         let today = folders.filter(\.today)
         let recent = space?.isIncognito == true ? [] : browser.recentPages(6)
         VStack(alignment: .leading, spacing: 8) {
+            // Read, so that this is asked again when you come back with something copied in another app.
+            let _ = phase
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
                 PasteButton(payloadType: Pasted.self) { pasted in
@@ -1323,6 +1344,7 @@ struct SearchSheet: View {
 /// Your Mac: its open tabs (and other devices'), and the bookmarks synced from it.
 struct MacView: View {
     @Environment(Library.self) private var library
+    @Environment(Sync.self) private var sync
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -1352,6 +1374,9 @@ struct MacView: View {
             .navigationTitle("Your Mac").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+        // Vane left in front has asked for nothing since it was opened: the Mac's tabs as they are now.
+        // Not `.task`, which would stop the exchange half-way when the sheet closes.
+        .onAppear { Task { await sync.run() } }
     }
 }
 
@@ -1561,9 +1586,7 @@ struct ReaderView: View {
     @AccessibilityFocusState private var onTitle: Bool
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
-        let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
-        // ponytail: 230 words a minute, an adult's usual pace.
-        let length = Text("\(max(1, words / 230)) min read")
+        let length = Text("\(article.minutes) min read")
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
             LazyVStack(alignment: .leading, spacing: 16 * size) {
@@ -1718,11 +1741,11 @@ struct BookmarksView: View {
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert)
     }
-    /// A share sheet `present` put up: SwiftUI knows nothing of it, so a link from another app closes it here.
+    /// A share sheet, or Wallet's, that `present` put up: SwiftUI knows nothing of it, so a link from another app closes it here.
     private(set) static weak var share: UIViewController?
     /// On the topmost screen still showing; after one that is coming or going has settled.
     static func present(_ alert: UIViewController, tries: Int = 10) {
-        if alert is UIActivityViewController { share = alert }
+        if !(alert is UIAlertController) { share = alert }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         // Opened from Files on a cold launch, the window may not be key (or there) yet: wait for it.
         guard var top = (scenes.compactMap(\.keyWindow).first ?? scenes.first { $0.activationState == .foregroundActive }?.windows.first)?.rootViewController else {

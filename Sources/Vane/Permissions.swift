@@ -97,6 +97,8 @@ import WebKit
         }
     }
     private static var pending: [UUID: Pending] = [:]
+    /// How many of a tab's requests wait for the question on screen.
+    private static var inLine: [UUID: Int] = [:]
     private static let prefix = "sitePermission.v2."
 
     package struct Scope: Hashable, Sendable {
@@ -341,7 +343,7 @@ import WebKit
     }
 
     /// The same request path is used by WebKit and popup fixtures. Only the requesting
-    /// window owns the popover; detached pages, stale documents, and busy windows fail closed.
+    /// window owns the popover; detached pages and stale documents fail closed.
     static func request(scope: Scope, type: Kind, tabID: UUID,
                         window: NSWindow?, clicked: Bool = true,
                         isCurrent: @escaping @MainActor () -> Bool,
@@ -350,12 +352,28 @@ import WebKit
         guard !Task.isCancelled, isCurrent(), let window,
               scope.privateTabID == nil || scope.privateTabID == tabID else { return .deny }
         guard type != .location || supportsLocation else { return .deny }
-        guard await validate(), !Task.isCancelled, isCurrent() else { return .deny }
-        if let known = effective(scope: scope, type: type, tabID: tabID) {
-            if known { onGrant() }
-            return known ? .grant : .deny
+        // One at a time in a window, as in Chrome: what asks while a question is up waits for its
+        // turn, and what that question asked for too takes its answer.
+        var answered = false
+        while true {
+            guard await validate(), !Task.isCancelled, isCurrent() else { return .deny }
+            if let known = effective(scope: scope, type: type, tabID: tabID) {
+                if known { onGrant() }
+                return known ? .grant : .deny
+            }
+            guard !answered, window.attachedSheet == nil else { return .deny }
+            guard let open = activePrompt(in: window) else { break }
+            guard inLine[tabID, default: 0] < 8 else { return .deny }
+            inLine[tabID, default: 0] += 1
+            defer { inLine[tabID] = inLine[tabID].flatMap { $0 > 1 ? $0 - 1 : nil } }
+            answered = pending[tabID].map { $0.scope == scope && type.devices.isSubset(of: $0.type.devices) } ?? false
+            while activePrompt(in: window) === open, !Task.isCancelled, isCurrent() {
+                // One put away with its own tab may be long in coming back.
+                guard !open.isAway else { return .deny }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
-        guard pending[tabID] == nil, activePrompt(in: window) == nil, window.attachedSheet == nil else { return .deny }
+        guard pending[tabID] == nil else { return .deny }
         let question = Question(scope: scope, type: type)
         if clickless.contains(type) {
             guard clicked || !unanswered.contains(question) else { return .deny }

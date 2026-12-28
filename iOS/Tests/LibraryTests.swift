@@ -273,6 +273,10 @@ import WebKit
         browser.close(tab)
         XCTAssertEqual(browser.selectedID, back.id)
         browser.close(back)
+        // One that closes itself (a sign-in's window, a file's tab) is not what Reopen Closed Tab brings back.
+        browser.open(URL(string: "https://example.com/window")!)
+        try XCTUnwrap(browser.selected).onDownloadOnly()
+        XCTAssertEqual(browser.closed.last?.saved.id, back.id)
     }
 
     /// Next and Previous Tab go round; a tab opened behind stays there, and Incognito again keeps the page.
@@ -576,6 +580,14 @@ import WebKit
         [first, second].forEach(browser.close)
     }
 
+    /// Japanese puts no spaces between its words: a long article is not a minute's read.
+    func testReadingTimeCountsWordsWithoutSpaces() {
+        let article = { (text: String) in Article(title: "", site: "", blocks: [.init(heading: false, text: text)]) }
+        XCTAssertEqual(article(String(repeating: "word ", count: 700)).minutes, 3)
+        XCTAssertGreaterThan(article(String(repeating: "今日はとても良い天気です。", count: 300)).minutes, 3)
+        XCTAssertEqual(article("Short.").minutes, 1)
+    }
+
     /// What you type finds each matching page once, newest first, however many there are.
     func testTypingFindsEachMatchingPageOnce() {
         let browser = Browser()
@@ -588,6 +600,7 @@ import WebKit
         XCTAssertEqual(browser.suggestions(for: "tides harbour-11").map(\.url), [page(11)])
         XCTAssertEqual(browser.suggestions(for: "tides quay"), [])
         XCTAssertEqual(browser.suggestions(for: " "), [])
+        XCTAssertTrue(Browser.has(Browser.words("KADIN turkiye instagram"), page(1), "Türkiye'de kadın · Instagram"), "case and accents aside, in any region")
     }
 
     /// Eight newer pages of a site do not push its front page off the list.

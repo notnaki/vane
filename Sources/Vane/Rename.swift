@@ -30,6 +30,8 @@ enum Rename {
     let tabID: Tab.ID
     @Published var draft = ""
     private(set) var initialized = false
+    /// The name the field opened with: left as it was, nothing was renamed.
+    private var shown = ""
     var done = false
     private weak var tab: Tab?
 
@@ -40,12 +42,13 @@ enum Rename {
         initialized = true
         self.tab = tab
         draft = title
+        shown = title
     }
 
     func commit() {
         guard !done else { return }
         done = true
-        guard initialized, let tab else { return }
+        guard initialized, let tab, draft != shown else { return }
         switch Rename.outcome(typed: draft, current: TabActions.rename(tab), pageTitle: tab.title) {
         case .keep: return
         case .clear: TidyTitles.rename(tab, to: nil); axAnnounce("Using the page's own title.")

@@ -1,4 +1,5 @@
 import Foundation
+import VaneCore
 
 /// The wire format of `VaneControl.sock`: one JSON object per line each way.
 /// A request is `{"id":N,"method":"tabs.list","params":{…}}`; a reply carries the same id
@@ -322,7 +323,7 @@ package enum ControlTabMatch {
                 + (tabs.isEmpty ? "" : "; tabs: " + describe(tabs)) + "; `vane tabs` lists them")
         }
         var matches = tabs.indices.filter { tabs[$0].host.lowercased().contains(want) }
-        if matches.isEmpty { matches = tabs.indices.filter { tabs[$0].title.lowercased().contains(want) } }
+        if matches.isEmpty { matches = tabs.indices.filter { TextMatch.fold(tabs[$0].title).contains(TextMatch.fold(query)) } }
         guard let best = matches.max(by: { a, b in
             tabs[a].active != tabs[b].active ? !tabs[a].active : tabs[a].lastActive < tabs[b].lastActive
         }) else {

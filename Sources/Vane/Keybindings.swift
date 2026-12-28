@@ -681,13 +681,8 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     /// typed into — that is `caretAliases` below, and the guard in
     /// `alias(_:fieldEditor:pageEditable:)`.
     ///
-    /// ponytail: ⇧⌘[ and ⇧⌘] are matched as the glyphs a US-ish layout sends — `{` and `}`
-    /// out of `charactersIgnoringModifiers` — so on a German or French layout, where those
-    /// keys send something else entirely, the two aliases simply never fire. Nothing else
-    /// breaks: Arc's own ⌥⌘↑/↓ still walk the tabs there, and they are what the menu shows.
-    /// The upgrade path is to match the physical key instead — `event.keyCode` 33 and 30 are
-    /// `[` and `]` on every layout — which means a second kind of binding, and a keyCode
-    /// table beside the character one, for two chords nobody has yet reported missing.
+    /// ⇧⌘[ and ⇧⌘] are matched as the glyphs a US-ish layout sends — `{` and `}` out of
+    /// `charactersIgnoringModifiers` — and then by place, for the others: `tabAlias`.
     package nonisolated static let aliases: [Command: Keybinding] = [
         .back: Keybinding("\u{F702}", .command),
         .forward: Keybinding("\u{F703}", .command),
@@ -700,6 +695,13 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         .zoomIn: Keybinding("=", .command),
         .nextFocusArea: Keybinding("\u{F709}", .shift),
     ]
+
+    /// ⇧⌘[ and ⇧⌘] by their place, the two keys after P, as Chrome has them on every keyboard:
+    /// Turkish has ğ and ü there, German ü and +, French the ^ accent and $.
+    nonisolated static func tabAlias(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Keybinding? {
+        guard flags.intersection([.command, .shift, .option, .control]) == [.command, .shift] else { return nil }
+        return keyCode == 33 ? aliases[.previousTab] : keyCode == 30 ? aliases[.nextTab] : nil
+    }
 
     /// The alias chords a caret could want for itself. ⌘← and ⌘→ move the insertion point in
     /// every text field on macOS, so they are the browser's only while nothing is being typed
@@ -817,8 +819,14 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
     package static func handle(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, let chord = Keybinding(event: event),
-              let plain = Keybinding(event: event, plain: true) else { return false }
+        guard event.type == .keyDown else { return false }
+        let placed = tabAlias(keyCode: event.keyCode, flags: event.modifierFlags)
+        var typed = Keybinding(event: event)
+        // An accent key has no character of its own, and some layouts ("Canadian French – PC")
+        // make it a plain [ or ] with ⌘, in spite of ⇧.
+        if let placed, typed == nil || typed?.key == "[" || typed?.key == "]" { typed = placed }
+        guard let chord = typed,
+              let plain = Keybinding(event: event, plain: true) ?? placed else { return false }
         let b = recorded(chord, plain: plain)
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         // The global shortcut monitor runs before a popup's local event handler.
@@ -832,7 +840,12 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
         if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
-            return alias(b, in: event.window ?? NSApp.keyWindow)
+            let window = event.window ?? NSApp.keyWindow
+            if alias(b, in: window) { return true }
+            // Unless macOS has its own use for what the key types: ⌘? is Help's search on
+            // Dvorak, and ⌘` the next window on a Japanese keyboard.
+            guard let placed, b != placed, b.key != "`", reserved(b) == nil else { return false }
+            return alias(placed, in: window)
         }
         // ponytail: WKWebView gives no synchronous "did the page take it?", so `.page`
         // means "hands off whenever web content has focus" and Vane's action is simply

@@ -5,8 +5,11 @@ import Network
 public enum AddressText {
     public static func authority(_ s: String) -> String {
         let head = s.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
-        guard let at = head.lastIndex(of: "@") else { return String(head) }
-        return String(head[head.index(after: at)...])       // strip user:pass@
+        let host = head.lastIndex(of: "@").map { String(head[head.index(after: $0)...]) } ?? String(head)   // strip user:pass@
+        // A Chinese or Japanese keyboard's full stop is a dot in `baidu。com`, as in Chrome.
+        // Beside its own letters it ends a sentence.
+        let dotted = host.replacingOccurrences(of: "。", with: ".")
+        return dotted.allSatisfy(\.isASCII) ? dotted : host
     }
 
     public static func isIPv4(_ host: String) -> Bool {

@@ -475,6 +475,15 @@ struct Article: Hashable, Identifiable {
     var title: String, site: String, blocks: [Block]
     /// Arabic, Hebrew, Persian: set from the right, as the page is.
     var rtl = false
+    /// ponytail: 230 words a minute, an adult's usual pace. Counted as each language has them: Chinese,
+    /// Japanese and Thai put no spaces between theirs.
+    var minutes: Int {
+        var words = 0
+        for text in blocks.map(\.text) {
+            text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        }
+        return max(1, words / 230)
+    }
     /// Picks the element whose paragraphs hold the most text, then reads its headings and
     /// paragraphs in order. ponytail: a cut-down Readability; port the Mac's Reader scoring
     /// if real articles come out wrong.
@@ -954,11 +963,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
     /// Typed text by its words. The keyboard's own suggestions leave a space after theirs.
-    static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+    static func words(_ text: String) -> [Substring] { TextMatch.fold(text).split(whereSeparator: \.isWhitespace) }
     /// Whether a page's address or title has each of the words, in any order.
     static func has(_ words: [Substring], _ url: URL, _ title: String) -> Bool {
-        let address = url.absoluteString
-        return words.allSatisfy { address.localizedCaseInsensitiveContains($0) || title.localizedCaseInsensitiveContains($0) }
+        let address = TextMatch.fold(url.absoluteString), title = TextMatch.fold(title)
+        return words.allSatisfy { address.contains($0) || title.contains($0) }
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         let words = Self.words(text)
@@ -978,7 +987,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// site you read every day was never offered itself.
     func matches(for text: String) -> [Visit] {
         let found = suggestions(for: text), words = Self.words(text)
-        guard found.count == 8, let name = words.first?.lowercased() else { return found }
+        guard found.count == 8, let name = words.first.map({ String($0) }) else { return found }
         let phrase = [Substring(words.joined(separator: " "))]
         guard let first = allHistory.first(where: { visit in
             if words.count > 1 { return Self.has(phrase, visit.url, visit.title) }
@@ -1086,8 +1095,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     private func watch(_ tab: Tab) {
         tab.onDownloadOnly = { [weak self, weak tab] in
-            guard let self, let tab else { return }
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
             withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+            // As on the Mac: a sign-in's window, or a tab opened onto a file, is nothing to go back to.
+            self.closed.removeAll { $0.saved.id == tab.id }
         }
         tab.onPull = { [weak self, weak tab] choice in
             guard let self, let tab else { return }

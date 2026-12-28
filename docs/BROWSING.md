@@ -17,7 +17,8 @@ in **Settings → General → Default browser**.
 - **Pinned** and **Today** tabs belong to a Space. Today tabs archive themselves
   after 12 hours unused, which includes time Vane was closed; find them in
   **Library → Archived Tabs**. Change the time, or choose **Never**, in **Settings →
-  Profiles → Archive tabs after**. Right-click a row to pin or unpin it.
+  Profiles → Archive tabs after**. Tabs in a locked folder stay. Right-click a row to pin
+  or unpin it.
 
 Press <kbd>⌘S</kbd> (**Toggle Sidebar**) to show or hide the sidebar. Each window
 remembers its own choice across all its Spaces. Hiding it also closes Library. In full

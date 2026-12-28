@@ -35,7 +35,7 @@ struct BackupCandidate: Identifiable, Sendable {
             try await Store.flushAllPendingWrites()
         } catch { return false }
         do { try await Passwords.flushPendingOperations() } catch { return false }
-        guard await AppIcon.flushPersistence() else { return false }
+        _ = await AppIcon.flushPersistence()
         let captured = Session.enqueueSave()
         let persisted = await Session.flushPersistence()
         // A kept unreadable Spaces file is a notice: the repaired file did save.

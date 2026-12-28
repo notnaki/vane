@@ -142,19 +142,18 @@ import vane
         // (macOS 26) wipes a page's activation whenever any other script-forced gesture ends, so
         // after the query's round trip it may be gone. If the query says granted or denied, the
         // host still holds the claim, and the next request from the same click can use it.
-        const asked = gesture();
+        // Without a click the host refuses, unless the user has only just picked this.
+        gesture();
         const state = await call('query', { h: ref(s), mode });
-        if (state !== 'prompt') return state;
-        if (!asked) throw fail('SecurityError', 'User activation is required to request permissions.');
-        return call('request', { h: ref(s), mode });
+        return state === 'prompt' ? call('request', { h: ref(s), mode }) : state;
       }, opfs);
 
       // As in Chrome, writing asks for edit access by itself when the page has not. The host
       // refuses the write if the answer is no, or if there was no click to ask on.
       const writing = async s => {
-        const asked = gesture();
+        gesture();
         const state = await call('query', { h: ref(s), mode: 'readwrite' });
-        if (state === 'prompt' && asked) try { await call('request', { h: ref(s), mode: 'readwrite' }); } catch {}
+        if (state === 'prompt') try { await call('request', { h: ref(s), mode: 'readwrite' }); } catch {}
       };
 
       method(F, 'getFile', async function () {
@@ -303,12 +302,10 @@ import vane
       const typesOf = list => {
         if (list === undefined) return [];
         if (!list || typeof list[Symbol.iterator] !== 'function') throw new TypeError('types must be a sequence.');
-        return Array.from(list, t => {
-          const accept = {};
-          if (t && t.accept && typeof t.accept === 'object') {
-            for (const [mime, ext] of Object.entries(t.accept)) accept[mime] = typeof ext === 'string' ? [ext] : Array.from(ext, String);
-          }
-          return accept;
+        // One entry each, so the page's order survives the trip: see PickRequest.
+        return Array.from(list).flatMap(t => {
+          const accept = Object.entries(t && t.accept && typeof t.accept === 'object' ? t.accept : {});
+          return accept.length ? accept.map(([mime, ext]) => ({ [mime]: typeof ext === 'string' ? [ext] : Array.from(ext, String) })) : [{}];
         });
       };
       const picker = type => async function (options) {
@@ -473,10 +470,15 @@ import vane
         /// Picks the user answered "Don't Allow" for in this document: asked again, `denied`.
         var denied: Set<String> = []
         var gesture: ContinuousClock.Instant?
+        /// When each pick was made. Making it is the click for one question about it, as in Chrome.
+        var picked: [String: ContinuousClock.Instant] = [:]
         /// The paths of the last drop on this document.
         var dropped: [String] = []
         /// A picker or a permission bubble is up.
         var busy = false
+        /// The page's question that is up. Calls that need the same answer wait for it, as in Chrome:
+        /// a site saves the files of a folder all at once.
+        var asking: (token: String, mode: Mode, answer: Task<NSApplication.ModalResponse, Never>)?
         var panel: NSSavePanel?
         var waiting: CheckedContinuation<NSApplication.ModalResponse, Never>?
         var prompt: SitePermissionPrompt?
@@ -559,10 +561,14 @@ import vane
         return session
     }
 
-    /// The isolated world saw the request while the page had transient activation. One use.
-    private static func takeGesture(_ session: Session) -> Bool {
-        defer { session.gesture = nil }
-        return session.gesture.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
+    /// The isolated world saw the request while the page had transient activation, or the user has
+    /// just picked the thing asked about. One use.
+    private static func takeGesture(_ session: Session, about token: String = "") -> Bool {
+        let now = ContinuousClock.now
+        guard session.gesture.map({ now - $0 < .seconds(2) }) == true
+                || session.picked[token].map({ now - $0 < .seconds(5) }) == true else { return false }
+        session.gesture = nil; session.picked = [:]
+        return true
     }
 
     struct Ref: Sendable {
@@ -655,13 +661,20 @@ import vane
             let mode = try Mode(body["mode"]), target = try ref(body["h"], scope: scope)
             if let granted = session.grants[target.token], granted >= mode { return "granted" }
             if session.denied.contains(target.token) { return "denied" }
-            guard takeGesture(session) else {
-                throw FileAccessError(name: "SecurityError", message: "User activation is required to request permissions.")
+            let response: NSApplication.ModalResponse
+            if let asking = session.asking, asking.token == target.token, asking.mode >= mode {
+                response = await asking.answer.value
+            } else {
+                guard takeGesture(session, about: target.token) else {
+                    throw FileAccessError(name: "SecurityError", message: "User activation is required to request permissions.")
+                }
+                guard !session.busy else { throw .notAllowed("A permission request is already active.") }
+                session.busy = true
+                defer { session.busy = false; session.asking = nil }
+                let answer = Task { await ask(mode, root: target.root, session: session, tab: tab, web: web) }
+                session.asking = (target.token, mode, answer)
+                response = await answer.value
             }
-            guard !session.busy else { throw .notAllowed("A permission request is already active.") }
-            session.busy = true
-            defer { session.busy = false }
-            let response = await ask(mode, root: target.root, session: session, tab: tab, web: web)
             guard current else { throw .abort }
             switch response {
             case .alertFirstButtonReturn, .alertSecondButtonReturn:
@@ -819,19 +832,20 @@ import vane
                     let parts = mime.split(separator: "/", omittingEmptySubsequences: false)
                     let token = { (s: Substring) in !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "!#$&^_.+-*".contains($0)) } }
                     guard parts.count == 2, token(parts[0]), token(parts[1]) else { throw .type("Invalid type: \(mime)") }
-                    if parts[1] == "*" {
-                        if let wild = ["image": UTType.image, "audio": .audio, "video": .movie, "text": .text][String(parts[0])] {
-                            contentTypes.append(wild)
-                        }
-                    } else if let type = UTType(mimeType: mime), !type.isDynamic {
-                        contentTypes.append(type)
-                    }
                     for ext in extensions as? [String] ?? [] {
                         guard ext.hasPrefix(".") else { throw .type("Extension '\(ext)' must start with '.'.") }
                         guard ext.count <= 17, !ext.hasSuffix("."),
                               ext.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == ".") })
                         else { throw .type("Extension '\(ext)' contains invalid characters.") }
                         if let type = UTType(filenameExtension: String(ext.dropFirst())) { contentTypes.append(type) }
+                    }
+                    // After the extensions the site named: a save panel puts the first type's on a name typed without one.
+                    if parts[1] == "*" {
+                        if let wild = ["image": UTType.image, "audio": .audio, "video": .movie, "text": .text][String(parts[0])] {
+                            contentTypes.append(wild)
+                        }
+                    } else if let type = UTType(mimeType: mime), !type.isDynamic {
+                        contentTypes.append(type)
                     }
                 }
             }
@@ -924,6 +938,7 @@ import vane
             let token = register(root, scope: scope)
             session.denied.remove(token)    // picking it again is a new answer
             session.grant(token, mode)
+            session.picked[token] = .now
             return ["root": token, "kind": kind.rawValue, "name": root.name]
         }
     }
@@ -974,7 +989,10 @@ import vane
         session.panel = nil
         withExtendedLifetime(guardian) {}
         guard response == .OK else { return nil }
-        return (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] }
+        let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] }
+        // AppKit may leave the sheet up past this point, and a question about what was picked needs the window free.
+        panel.orderOut(nil)
+        return urls
     }
 
     /// The panel itself refuses a blocked location, with Chrome's explanation, and stays open.

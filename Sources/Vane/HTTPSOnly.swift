@@ -321,6 +321,23 @@ import VaneCore
         attempts[profileID, default: [:]][canonical(host)] = now
     }
 
+    /// The address to load for what was typed, and whether https is Vane's choice there, not the
+    /// user's: for a name with no scheme. If https fails for that one load (`downgradeOffer`), a
+    /// site that is only on http is offered there instead of ending in "refused the connection".
+    /// One the user already said yes to opens there; one that asked for https only never does.
+    package static func typed(_ input: String, target: URL, profileID: UUID) -> (url: URL, upgraded: Bool) {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard target.scheme == "https", !text.lowercased().hasPrefix("https:"),
+              Search.isExplicitNavigation(text), Search.address(text) == target,
+              let host = target.host, !CertificateTrust.isHSTS(host, profileID: profileID) else { return (target, false) }
+        if isExcepted(host: host, profileID: profileID),
+           var c = URLComponents(url: target, resolvingAgainstBaseURL: false) {
+            c.scheme = "http"
+            return (c.url ?? target, false)
+        }
+        return (target, true)
+    }
+
     /// The upgrade worked: an https document for the host committed, after any redirects.
     /// Forget the attempt, so the next http visit to that host is a fresh upgrade rather
     /// than mistaken for a bounce. A real loop never commits — it redirects before that.
@@ -352,8 +369,8 @@ import VaneCore
     /// reach the exception, which is a dead end rather than a choice.
     ///
     /// Returns the original http url to show the interstitial for, or nil to let `ErrorPage`
-    /// handle it as usual.
-    package static func downgradeOffer(after error: Error, url: URL,
+    /// handle it as usual. `typed`: the load that failed is the one `typed` upgraded.
+    package static func downgradeOffer(after error: Error, url: URL, typed: Bool = false,
                                profileID: UUID = ProfileManager.activeProfileID,
                                now: Date = .now) -> URL? {
         let e = error as NSError
@@ -365,12 +382,19 @@ import VaneCore
                NSURLErrorSecureConnectionFailed, NSURLErrorNetworkConnectionLost].contains(e.code)
         else { return nil }
         guard url.scheme?.lowercased() == "https", let host = url.host,
-              let at = attempts[profileID]?[canonical(host)], now.timeIntervalSince(at) < attemptHorizon,
               !isExcepted(host: host, profileID: profileID) else { return nil }
+        if typed {
+            // A site that has shown a page on https since Vane started is down, not only on http.
+            guard commits[profileID]?[canonical(host)] == nil else { return nil }
+            // One that never answered would keep you waiting as long again on http.
+            guard enabled || e.code != NSURLErrorTimedOut else { return nil }
+        } else {
+            guard let at = attempts[profileID]?[canonical(host)], now.timeIntervalSince(at) < attemptHorizon else { return nil }
+        }
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         c.scheme = "http"
         guard let http = c.url else { return nil }
-        showing[profileID] = http.absoluteString      // the interstitial's own load must get through
+        if enabled || !typed { showing[profileID] = http.absoluteString }     // the interstitial's own load must get through
         return http
     }
 

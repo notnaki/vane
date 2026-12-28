@@ -21,9 +21,13 @@ import WebKit
     private static var adding = Set<Tab.ID>()
 
     static func addToDock(_ tab: Tab?) {
-        guard let tab, canAdd(tab), let web = tab.existingWeb, let pageURL = tab.currentURL,
-              adding.insert(tab.id).inserted else { return }
+        guard let tab, canAdd(tab), let web = tab.existingWeb, let pageURL = tab.currentURL else { return }
         let window = web.window ?? NSApp.keyWindow
+        // The app has no "visit anyway": it would only ever say the site couldn't be opened.
+        guard tab.certificateTrusted else {
+            return fail("This Mac doesn’t trust the site’s certificate, so an app for it couldn’t open the site. Vane opens it because you chose to visit it anyway.", in: window)
+        }
+        guard adding.insert(tab.id).inserted else { return }
         Task { @MainActor in
             defer { adding.remove(tab.id) }
             let page = await PageInfo.read(web, pageURL: pageURL, fallbackTitle: tab.title, profileID: tab.profileID)

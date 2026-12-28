@@ -1,4 +1,5 @@
 import Foundation
+import VaneCore
 import os
 
 /// Speeds are read at the next interaction, including by native completion clocks.
@@ -81,11 +82,7 @@ package enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
     }
 
     package static func search(_ query: String) -> [Self] {
-        let words = query.split(whereSeparator: { $0.isWhitespace })
-        return allCases.filter { animation in
-            let text = animation.title + " " + animation.detail
-            return words.allSatisfy { text.localizedStandardContains($0) }
-        }
+        allCases.filter { TextMatch.hasWords(of: query, in: [$0.title, $0.detail]) }
     }
 
     package static func speedLabel(_ speed: Double) -> String {

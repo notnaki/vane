@@ -11,6 +11,8 @@ the window snapshot. Background tabs remain unloaded until selected, including
 pages restored from Spaces. Recovery opens each saved URL with a fresh GET and
 discards opaque interaction state, so it never replays a saved POST submission.
 Tabs saved with an old recovery pause follow the same behavior on restart.
+This covers what the interrupted run saved. A window or Space that the new run has
+saved itself comes back with its history and scroll position, as after a clean quit.
 
 WebKit content-process termination during browsing still shows the native paused
 view for active tabs, background tabs, and split panes. It retires the dead view
@@ -67,7 +69,7 @@ remain separate. Local copies cannot protect against loss of the disk.
 | Regular profiles/windows | Every regular profile's most recently saved window rows; active profile opens last. Profiles may have been saved at different times. A profile whose last window was closed while another profile's window stayed open is left closed; its rows return when that profile is opened again. |
 | Tabs, pinned pages, duplicates | Saved identities, order, current URLs, pinned home URLs, names, selected tab, and supported splits with orientation and divider sizes. |
 | Vane Spaces | Saved Space identities and definitions, plus available sidecars. Deleted/moved Spaces are not resurrected by stale window rows. |
-| macOS desktop Spaces/window geometry | Desktop assignment, window placement, and fullscreen arrangement are not recorded by the session format. |
+| macOS desktop Spaces/window geometry | Each window's position and size are recorded, except for one in fullscreen. Desktop assignment and fullscreen arrangement are not. |
 | Navigation history/scroll | Best effort through WebKit's opaque interaction state on ordinary clean restoration. Crash/fallback recovery opens a fresh URL instead of replaying that state. |
 | Forms and transactions | Unsaved form input, JavaScript memory, file-upload selections, live calls, and in-flight transactions cannot be recovered. Open Page makes a fresh GET, never replays a saved POST body. A POST-only result page may require returning to the site's form. |
 | Recent changes/storage failures | Changes since the last successful snapshot can be lost. The 30-second bound applies only while saves succeed; failures can make saved state older. |

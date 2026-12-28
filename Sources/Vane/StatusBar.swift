@@ -105,6 +105,24 @@ enum StatusBar {
         return Hover(url: raw, target: destination)
     }
 
+    /// "wiki/T%C3%BCrkiye" as "wiki/Türkiye", as Chrome and Safari show it. Only letters: a space,
+    /// a slash or an invisible character stays escaped, so no address can pass for another.
+    nonisolated static func readable(_ address: String) -> String {
+        // Nobody reads an address this long, and a `data:` one can be megabytes.
+        guard address.utf8.count <= 4096 else { return address }
+        return address.replacing(/(?:%[89A-Fa-f][0-9A-Fa-f])+/) { run -> String in
+            let escaped = String(run.output)
+            guard let text = escaped.removingPercentEncoding else { return escaped }
+            return text.unicodeScalars.map { scalar -> String in
+                // Thai writes some marks that are neither letters nor of a combining class.
+                let isLetter = scalar.properties.isAlphabetic || scalar.properties.generalCategory == .nonspacingMark
+                    || scalar.properties.canonicalCombiningClass != .notReordered
+                return isLetter && !scalar.properties.isDefaultIgnorableCodePoint ? String(scalar)
+                    : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
+            }.joined()
+        }
+    }
+
     /// What the capsule shows for a url. The `https://` every link has is dropped, the way
     /// Chrome and Arc drop it; `http://` stays, because a plain-http link is worth seeing.
     /// A bare `/` path goes too. Anything longer than `max` never elides the end of the host —
@@ -117,6 +135,7 @@ enum StatusBar {
         if s.hasSuffix("/"), s.filter({ $0 == "/" }).count == (s.hasPrefix("http://") ? 3 : 1) {
             s = String(s.dropLast())
         }
+        s = readable(s)
         guard s.count > max, max >= 8 else { return s }
         guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else {
             let head = (max - 1) * 3 / 5
@@ -137,6 +156,31 @@ enum StatusBar {
         }
         let head = budget / 2
         return scheme + authority + String(path.prefix(head)) + "…" + String(path.suffix(budget - head))
+    }
+
+    /// An address reads from the left, also one with Hebrew or Arabic letters in it.
+    nonisolated static func leftToRight(_ address: String) -> String { "\u{200E}" + address }
+    /// `display`'s text up to the end of the host, and the path after it.
+    nonisolated static func parts(_ raw: String) -> (host: String, path: String) {
+        let shown = display(raw)
+        guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else { return ("", shown) }
+        let start = shown.range(of: "://")?.upperBound
+        let host = shown[((shown.hasPrefix("http://") ? start : nil) ?? shown.startIndex)...]
+        let end = host.firstIndex { "/?#".contains($0) } ?? shown.endIndex
+        return (String(shown[..<end]), String(shown[end...]))
+    }
+}
+
+/// A link's address in a narrow pane: the path gives way first, then the start of the host, never its end.
+struct LinkAddress: View {
+    let url: String
+    var body: some View {
+        let (host, path) = StatusBar.parts(url)
+        HStack(spacing: 0) {
+            if !host.isEmpty { Text(StatusBar.leftToRight(host)).truncationMode(.head).layoutPriority(1) }
+            if !path.isEmpty { Text(StatusBar.leftToRight(path)).truncationMode(.tail) }
+        }
+        .lineLimit(1)
     }
 }
 
@@ -181,10 +225,12 @@ struct StatusBarView: View {
                         Text(fullSplit ? "Cannot open " : "Open ")
                             .foregroundStyle(BarInk.text).fixedSize()
                     }
-                    Text(suffix == nil ? StatusBar.display(shown.url) : shown.url)
+                    Group {
+                        if suffix == nil { LinkAddress(url: shown.url) }
+                        else { Text(StatusBar.leftToRight(StatusBar.readable(shown.url))).lineLimit(1).truncationMode(.middle) }
+                    }
                         .fontWeight(suffix == nil ? .regular : .semibold)
                         .foregroundStyle(suffix == nil || Look.mac ? BarInk.text : .white)
-                        .lineLimit(1).truncationMode(.middle)
                     if let suffix {
                         Text(suffix + (fullSplit ? " (4 panes maximum)" : ""))
                             .foregroundStyle(BarInk.text).fixedSize()

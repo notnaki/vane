@@ -20,6 +20,7 @@ public struct BlockRule: Codable, Equatable {
         public var resourceType: [String]?
         public var loadType: [String]?
         public var ifTopURL: [String]?
+        /// Only read, from rules an older version saved: `child-document` says the same.
         public var loadContext: [String]?
         public init(urlFilter: String, urlFilterIsCaseSensitive: Bool? = nil, ifDomain: [String]? = nil, unlessDomain: [String]? = nil, resourceType: [String]? = nil, loadType: [String]? = nil, ifTopURL: [String]? = nil) {
             self.urlFilter = urlFilter; self.urlFilterIsCaseSensitive = urlFilterIsCaseSensitive; self.ifDomain = ifDomain; self.unlessDomain = unlessDomain; self.resourceType = resourceType; self.loadType = loadType; self.ifTopURL = ifTopURL
@@ -53,8 +54,9 @@ public struct BlockRule: Codable, Equatable {
 
     public var isException: Bool { action.type == "ignore-previous-rules" }
 
-    /// Every WebKit resource type except `top-document`, the page being opened.
-    public static let allButThePage = ["child-document", "image", "style-sheet", "script", "font", "media", "popup",
+    /// Every WebKit resource type except `top-document`, the page being opened, and `popup`: a
+    /// filter covers windows a page opens only when it says so.
+    public static let allButThePage = ["child-document", "image", "style-sheet", "script", "font", "media",
                                        "raw", "svg-document", "csp-report"]
 }
 
@@ -383,10 +385,14 @@ extension BlockerRuleConverting {
         }
         guard let filter = urlFilter(body, matchCase: trigger.urlFilterIsCaseSensitive == true) else { return nil }
         trigger.urlFilter = filter
+        // `sendBeacon` is a `$ping` too, but `other` to WebKit, beside workers and event streams. A
+        // rule for one address can take those; one for a whole site, or every site, must not.
+        if let types = trigger.resourceType, types.contains("ping"), !types.contains("other"),
+           body.contains(/(^|[^\/:])\/\w/) { trigger.resourceType = types + ["other"] }
         // An untyped rule is about what a page loads: `/banner-ads/` must not keep an article with
-        // that in its address from opening. One for a whole site still does, as in uBlock Origin.
-        // A page being opened is never third-party, so those rules need no list of types.
-        if !exception, trigger.resourceType == nil, trigger.loadType != ["third-party"], wholeSite(body) == nil {
+        // that in its address from opening. One for a whole site still does, as in uBlock Origin,
+        // but not `$third-party`: a page being opened never is, and a window opened to it is one.
+        if !exception, trigger.resourceType == nil, trigger.loadType == ["third-party"] || wholeSite(body) == nil {
             trigger.resourceType = BlockRule.allButThePage
         }
         return BlockRule(trigger: trigger,
@@ -566,7 +572,6 @@ extension BlockerRuleConverting {
                                                  to trigger: inout BlockRule.Trigger) -> Bool {
         var types: [String] = []
         var excluded = Set<String>()
-        var listed = 0, frames = 0
         for option in networkOptions(options) {
             switch option {
             case "match-case":
@@ -576,12 +581,9 @@ extension BlockerRuleConverting {
             case "~third-party", "~3p", "first-party", "1p":
                 trigger.loadType = ["first-party"]
             case "all": // The page itself as well, for sites that are only ever a trap.
-                listed += 1
-                types = ["top-document"] + BlockRule.allButThePage
+                types = ["top-document", "popup"] + BlockRule.allButThePage
             default:
-                if option == "subdocument" || option == "frame" { frames += 1 }
                 if let type = blockerResourceTypes[option] {
-                    listed += 1
                     if !types.contains(type) { types.append(type) }
                 } else if option.hasPrefix("~"),
                           ["script", "image", "stylesheet", "font", "media", "popup"].contains(String(option.dropFirst())),
@@ -598,16 +600,15 @@ extension BlockerRuleConverting {
             }
         }
         if !excluded.isEmpty {
-            // WebKit's raw/document buckets combine several EasyList types; subtracting
-            // one of those would lose meaning, and drops the rule above.
+            // `allButThePage` has several EasyList types under `raw`; subtracting one of
+            // those would lose meaning, and drops the rule above.
             if types.isEmpty { types = BlockRule.allButThePage }
             types.removeAll { excluded.contains($0) }
             guard !types.isEmpty else { return false }
         }
+        // A rule for requests of both kinds means the address, so it can take beacons as well (see `rule`).
+        if types.contains("fetch"), types.contains("ping"), !types.contains("other") { types.append("other") }
         if !types.isEmpty { trigger.resourceType = types }
-        // WebKit's `document` is the page itself too. With other types in the rule its context
-        // would narrow those as well, so such a rule keeps covering both.
-        if frames > 0, frames == listed { trigger.loadContext = ["child-frame"] }
         return true
     }
 
@@ -785,16 +786,16 @@ extension BlockerRuleConverting {
 
 /// Files imported into Vane are owned snapshots, so moving the original cannot silently
 /// change protection. Source loading fails as a whole if any requested list is unreadable.
-/// EasyList resource options → WebKit resource types. `subdocument` folds into
-/// `document` because WebKit has no separate frame type (see `loadContext`); `xmlhttprequest`, `websocket`
-/// and `ping` all fold into `raw`, which is what WebKit calls "not one of the above".
+/// EasyList resource options → WebKit resource types, each its own: `raw` is requests, sockets and
+/// pings together, and `document` the page itself too. EasyPrivacy's `*$ping,third-party` as `raw`
+/// stopped every request to another site, and `||site^$ping` all of that site's own.
 private let blockerResourceTypes: [String: String] = [
-    "document": "document", "doc": "document", "subdocument": "document",
+    "document": "document", "doc": "document", "subdocument": "child-document",
     "script": "script", "image": "image", "stylesheet": "style-sheet",
     "font": "font", "media": "media", "popup": "popup",
-    "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
+    "xmlhttprequest": "fetch", "websocket": "websocket", "ping": "ping", "other": "other",
     // uBlock Origin's short names, common in its own and AdGuard's lists.
-    "xhr": "raw", "frame": "document", "css": "style-sheet",
+    "xhr": "fetch", "frame": "child-document", "css": "style-sheet",
 ]
 
 public enum BlockerFiles {

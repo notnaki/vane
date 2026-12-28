@@ -565,8 +565,13 @@ import VaneTools
             }
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
             const line = [...target.getClientRects()].find(r => r.width && r.height) || b;
-            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
-                    line: [line.left, line.top, line.width, line.height], name: called(el) || (text ? '' : called(target))};
+            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
+                    line: onView(line), name: called(el) || (text ? '' : called(target))};
+          };
+          // A box on the web view, short of page zoom: a pinched page is larger there, and panned.
+          const onView = b => {
+            const v = visualViewport;
+            return [(b.left - v.offsetLeft) * v.scale, (b.top - v.offsetTop) * v.scale, b.width * v.scale, b.height * v.scale];
           };
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.
@@ -578,7 +583,7 @@ import VaneTools
           const seen = el => small(el.getBoundingClientRect()) && el.labels?.[0] || el;
           const place = el => {
             const b = seen(el).getBoundingClientRect();
-            return {line: small(b) ? null : [b.left, b.top, b.width, b.height], name: called(el)};
+            return {line: small(b) ? null : onView(b), name: called(el)};
           };
           const aim = sel => {
             const el = find(sel);
@@ -860,14 +865,16 @@ import VaneTools
             if let web = tab.existingWeb { unwatch(web) }
             throw error
         }
-        guard let web = tab.existingWeb else { return value }
+        guard let web = tab.existingWeb else { return tab.tornDown ? ["text": "the tab closed"] as [String: Any] : value }
         var out: [String: Any] = [:], text: String
         if let value, !(value is NSNull) { out["result"] = value }
         if let note = try await settle(web, tab, navigates: navigates) {
             text = note
         } else if let after = await capture(tab, r) {
             let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
-            let navigated = navigates || (before != nil && before?.document != after.document)
+            let navigated = before.map { $0.document != after.document } ?? navigates
+            // The address was a file's, or answered with nothing: the page never left.
+            if navigates, !navigated, before?.url == after.url, !web.isLoading { try await fileStarted(web, tab, since: downloads) }
             if web.isLoading, let before, before.document == after.document, navigates || tab.currentURL != web.url {
                 // The wait ran out first: the address is the new page's, but all that shows is still the old one.
                 text = "still loading; the page before is showing until then (`vane browse wait` waits for the new one)"
@@ -884,6 +891,7 @@ import VaneTools
         } else {
             text = "ok (the page didn't answer in time; `vane browse snapshot -i` looks again)"
         }
+        if tab.tornDown { text = "the tab closed" }
         // A tab with no page yet was only restored, as when the user switches Space meanwhile.
         let opened = ControlMethods.everyTab().filter { !tabs.contains($0.tab.id) && $0.tab.existingWeb != nil }
             .map { "opened \(ControlMethods.label(tab: $0.tab))" }
@@ -919,6 +927,20 @@ import VaneTools
         return notes
     }
 
+    /// Waits a moment for the row of a download that a load without a page turned into.
+    private static func fileStarted(_ web: WKWebView, _ tab: Tab, since known: Set<UUID>) async throws {
+        for _ in 0..<20 where !Downloads.manager(for: tab.profileID).items.contains(where: { $0.sourceWeb === web && !known.contains($0.id) }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// `activate` on a tab that was asleep: its page loads again, so that the next command reads it
+    /// and not the blank one before it.
+    static func woken(_ tab: Tab) async throws -> String? {
+        guard let web = tab.existingWeb, isOnWeb(web) else { return nil }
+        return try await settle(web, tab, navigates: true)
+    }
+
     /// `vane open`: the tab's id and, once it has loaded, its interactive snapshot. Always
     /// the same shape: `tab` and `text`, with `title` and `url` once the page answered.
     static func opened(_ tab: Tab, _ r: ControlRequest, loading: Bool = true) async throws -> Any {
@@ -927,7 +949,16 @@ import VaneTools
         AgentControlActivity.shared.mark(tab, acting: false)
         let id = ControlMethods.label(tab: tab)
         guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
-        if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }
+        let downloads = Set(Downloads.manager(for: tab.profileID).items.map(\.id))
+        let note = try await settle(web, tab, navigates: loading)
+        if tab.tornDown || web.url == nil {
+            // A file's address: the tab gets no page, and closes by itself.
+            try await fileStarted(web, tab, since: downloads)
+            let notes = await notes(tab, web, downloads: downloads, selector: nil)
+            let lines: [String] = [id, tab.tornDown ? "the tab closed" : note ?? "no page came from that address"] + notes
+            return ["tab": id, "text": lines.joined(separator: "\n"), "notes": notes] as [String: Any]
+        }
+        if let note { return ["tab": id, "text": id + "\n" + note] }
         guard let after = await capture(tab, r) else { return ["tab": id, "text": id] }
         let rest = web.isLoading ? "\nstill loading; `vane browse wait` waits for the rest" : ""
         return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree + rest,
@@ -973,14 +1004,14 @@ import VaneTools
         } else {
             var last: Int?, quiet = Date.now
             while !web.isLoading, Date.now < start + 1.5 {
-                if let note = waiting(tab) ?? left(web) { return note }
+                if let note = waiting(tab) ?? left(web, tab) { return note }
                 let now = try? await js(web, "return V.mutations()", timeout: 0.5, appear: 0) as? Int
                 if now != last { last = now; quiet = .now } else if Date.now >= quiet + 0.15 { break }
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
         while Date.now < start + 10 {
-            if let note = waiting(tab) ?? left(web) { return note }
+            if let note = waiting(tab) ?? left(web, tab) { return note }
             if !web.isLoading, (try? await js(web, "return document.readyState", timeout: 0.5, appear: 0)) as? String == "complete" {
                 return nil
             }
@@ -990,9 +1021,13 @@ import VaneTools
     }
 
     /// An action that took the tab off the web (a link to an extension's page): the agent is
-    /// told, and shown nothing of it.
-    private static func left(_ web: WKWebView) -> String? {
-        isOnWeb(web) ? nil : "the tab left the web; only http and https pages can be driven"
+    /// told, and shown nothing of it. Nor does a page that closed itself, as a sign-in's
+    /// pop-up does, answer any more.
+    private static func left(_ web: WKWebView, _ tab: Tab) -> String? {
+        guard tab.existingWeb === web else {
+            return tab.tornDown ? "the tab closed" : "the tab's page was unloaded; `vane activate` it first"
+        }
+        return isOnWeb(web) ? nil : "the tab left the web; only http and https pages can be driven"
     }
 
     /// Reader's extraction, given up after 5 s (it has no timeout of its own) or at Stop.
@@ -1145,7 +1180,8 @@ import VaneTools
     private static func screenshot(_ r: ControlRequest) async throws -> Any? {
         let (web, tab) = try page(r)
         try noDialog(tab)
-        let image: NSImage
+        var image: NSImage?
+        var cut: CGImage?
         if r.bool("full") {
             try onWeb(web)
             image = try await rendered { try await PageCapture.fullPage(in: web) }
@@ -1156,17 +1192,35 @@ import VaneTools
                 guard let box = point?["box"] as? [Double], box.count == 4 else { throw ControlError("page_error", "no box") }
                 let zoom = web.pageZoom
                 configuration.rect = CGRect(x: box[0] * zoom, y: box[1] * zoom, width: box[2] * zoom, height: box[3] * zoom)
+                if configuration.rect.height > web.bounds.height || configuration.rect.width > web.bounds.width {
+                    cut = try await cutOut(resolve(selector, tab), of: web)
+                }
             }
             configuration.afterScreenUpdates = true
             try onWeb(web)
-            image = try await rendered { try await web.takeSnapshot(configuration: configuration) }
+            if cut == nil { image = try await rendered { try await web.takeSnapshot(configuration: configuration) } }
         }
         try onWeb(web)   // the tab may have moved on while the picture was taken
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        guard let cg = cut ?? image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
             throw ControlError("failed", "could not encode the screenshot")
         }
         return ["png": png.base64EncodedString(), "width": cg.width, "height": cg.height]
+    }
+
+    /// An element bigger than the web view, out of a picture of the whole page: WebKit draws a
+    /// view's picture only as far as it is on screen. Nil when the page is too long for one.
+    private static func cutOut(_ selector: [String: Any], of web: WKWebView) async throws -> CGImage? {
+        try onWeb(web)
+        let whole = try? await rendered { try await PageCapture.fullPage(in: web) }
+        try Task.checkCancellation()
+        guard let whole, let drawn = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let box = try await js(web, """
+                const b = V.find(sel).getBoundingClientRect(), v = visualViewport;
+                return [b.left + v.pageLeft - v.offsetLeft, b.top + v.pageTop - v.offsetTop, b.width, b.height];
+                """, ["sel": selector]) as? [Double], box.count == 4 else { return nil }
+        let x = CGFloat(drawn.width) / whole.size.width * web.pageZoom, y = CGFloat(drawn.height) / whole.size.height * web.pageZoom
+        return drawn.cropping(to: CGRect(x: box[0] * x, y: box[1] * y, width: box[2] * x, height: box[3] * y))
     }
 
     // MARK: Native input
@@ -1189,13 +1243,13 @@ import VaneTools
             try sameDocument(first["doc"] as? String, found?["doc"] as? String ?? "")
         }
         guard let point = found,
-              let x = point["x"] as? Double, let y = point["y"] as? Double,
+              let line = point["line"] as? [Double], line.count == 4,
               let doc = point["doc"] as? String else {
             throw ControlError("page_error", "no position for that element")
         }
         show(point, web, verb, pressed: presses)
-        let zoom = web.pageZoom
-        return (web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil), doc)
+        let zoom = web.pageZoom, x = (line[0] + line[2] / 2) * zoom, y = (line[1] + line[3] / 2) * zoom
+        return (web.convert(NSPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil), doc)
     }
 
     /// Points at an element that is about to be used without a click.

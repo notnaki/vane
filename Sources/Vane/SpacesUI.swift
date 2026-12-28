@@ -811,7 +811,7 @@ package struct SpacePreviewList: View, Equatable {
 
     /// Capture once, before the preview moves. Decoding interaction states and rebuilding
     /// folders in body would repeat disk work on every frame of a populated Space swipe.
-    package init(space requested: Space, liveTabs: [Tab]?, state: Stash? = nil,
+    package init(space: Space, liveTabs: [Tab]?, state: Stash? = nil,
          favorites: [URL] = [], includingFavorites: Bool = false, pinnedCollapsed: Bool = false,
          live: LiveFoldersState? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
@@ -819,13 +819,6 @@ package struct SpacePreviewList: View, Equatable {
          viewHeight: CGFloat? = nil, scrolls: Bool = true, pointer: SidebarPointer? = nil) {
         self.pointer = pointer
         tracksNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
-        var space = requested
-        if newProfile && state == nil && liveTabs == nil {
-            // A newly mounted profile uses TabStore.init's restoration path, which removes
-            // Today URLs already present in its favourites or pinned section.
-            let kept = Set(favorites + (space.pinnedTabURLs ?? []))
-            space.tabURLs.removeAll { kept.contains($0) }
-        }
         self.space = space
         self.liveTabs = state?.tabs ?? liveTabs
         self.favorites = favorites

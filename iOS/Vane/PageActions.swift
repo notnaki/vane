@@ -1,4 +1,5 @@
 import AVFoundation
+import PassKit
 import SwiftUI
 import WebKit
 import VisionKit
@@ -845,7 +846,7 @@ struct DownloadPill: View {
                 // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(done || item.retry != nil ? .isButton : [])
-                .accessibilityAction { if done { preview = item.file } else { item.retry?() } }
+                .accessibilityAction { tapped(item) }
                 Spacer(minLength: 4)
                 Button { downloads.current = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)).reach(x: 16, y: 16) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -856,7 +857,7 @@ struct DownloadPill: View {
             .frame(maxWidth: 420)
             .glassEffect(.regular, in: shape)
             .contentShape(shape)
-            .onTapGesture { if done { preview = item.file } else { item.retry?() } }
+            .onTapGesture { tapped(item) }
             // Starts, ends or fails while VoiceOver is on the page: said aloud, but not every percent.
             .onChange(of: "\(item.id) \(done) \(item.failed)", initial: true) {
                 UIAccessibility.post(notification: .announcement, argument: "\(item.name), \(status)")
@@ -866,6 +867,14 @@ struct DownloadPill: View {
             .padding(.horizontal, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+    private func tapped(_ item: Downloads.Item) {
+        guard item.progress >= 1, let file = item.file else { item.retry?(); return }
+        // A boarding pass or a ticket is offered to Wallet, as in Safari: Quick Look shows one, but can't add it.
+        if file.pathExtension.lowercased() == "pkpass", PKAddPassesViewController.canAddPasses(),
+           let data = try? Data(contentsOf: file), let pass = try? PKPass(data: data), let add = PKAddPassesViewController(pass: pass) {
+            MacBackupImport.present(add)
+        } else { preview = file }
     }
 }
 

@@ -97,15 +97,19 @@ public enum WebAppRules {
         let site = [registrableDomain(scope.host?.lowercased() ?? "")]
         if let link, inScope(link, scope: scope) || signsIn(link, scope: scope), !names(link, host, site: site) {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            if query.contains(where: {
-                ["client_id", "SAMLRequest"].contains($0.name)
-                    || cookieMatches($0.value.flatMap { URL(string: $0) }?.host ?? "", domains: site)
+            if asksToSignIn(url) || query.contains(where: {
+                cookieMatches($0.value.flatMap { URL(string: $0) }?.host ?? "", domains: site)
             }) { return true }
         }
         // A company's tile for another site (Slack in Gmail's app list) signs in there, not here.
         guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." }),
               !url.path.hasSuffix("/initsso") else { return false }
         return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))
+    }
+
+    /// An address that asks its site to sign someone in for another one (OAuth, SAML).
+    public static func asksToSignIn(_ url: URL) -> Bool {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { ["client_id", "SAMLRequest"].contains($0.name) } == true
     }
 
     /// Whether a link itself says where it goes on to (`/redirect?q=https://…`), which whoever
