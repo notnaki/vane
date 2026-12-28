@@ -334,8 +334,10 @@ import vane
           if (!isForm(form) || clobbered(form)) return false;
           var controls = Array.from(formElements.call(form));
           if (controls.filter(function (f) { return f === el || (f.localName === 'input' && (f.type === 'password' || wasShown.has(f))); }).length !== 1) return false;
-          var says = ['id', 'name', 'action'].map(function (name) { return elementGetAttribute.call(form, name) || ''; })
-            .join(' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+          // Without the action's host: every form on login.example.com would sign in.
+          var says = ['id', 'name', 'action'].map(function (name) {
+            return (elementGetAttribute.call(form, name) || '').trim().replace(/^(https?:)?[/][/][^/?#]*/i, '');
+          }).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2');
           // An action's query can name the page to return to, so only its path can say sign in.
           return /(^|[^a-z])(log|sign)[-_ ]?(in|on)([^a-z]|$)/i.test(says.replace(/[?#].*/, '')) &&
             !/regist|sign[-_ ]?up|join|enrol|create|new|set[-_ ]?(up|pass|pwd)|reset|forgot|change|update|expire|recover|invit|activat/i.test(says) &&

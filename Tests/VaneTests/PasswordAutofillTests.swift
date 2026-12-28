@@ -1226,6 +1226,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                      "<form action='/login/register'>\(field)</form>", "<form id=blogIndex>\(field)</form>",
                      "<form action='/users?return_to=/login'>\(field)</form>", "<form action='/login/update-password'>\(field)</form>",
                      "<form action='/login/set-password'>\(field)</form>",
+                     "<form action='https://login.example.test/account/password'>\(field)</form>",
                      "<form id=loginForm><input name=email><input class=pw name=pwd_new type=password autocomplete=new-password></form>",
                      "<form id=loginForm>\(field)<input type=password autocomplete=new-password></form>",
                      "<form id=loginForm><input name=email><input class=pw name=newPassword type=password autocomplete=new-password></form>"] {
