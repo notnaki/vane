@@ -75,6 +75,7 @@ Detection prefers `autocomplete=username`, `current-password`, and `new-password
 conservative field names and email fields. New fields and visibility/type changes are
 rediscovered after a short coalesced delay. Username-first flows retain an account only
 within the same form replacement or one same-origin navigation, for up to two minutes.
+A first step with no form counts too, by Enter or a button labelled next, continue or sign in.
 The account remains attached to that password step for capture after submission.
 
 Visible controls in nested **open** shadow roots use the same chooser, fill, generation

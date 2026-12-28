@@ -730,12 +730,15 @@ import vane
         // Settings, a wrong one offers to save a password nobody signed in with.
         var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
         var signsIn = /\\b(sign ?in|log ?in|continue|next|submit)\\b/i;
+        function labelOf(button) {
+          return [button.getAttribute('aria-label'), button.getAttribute('title'),
+            button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
+        }
         function signInControl(button) {
           var p = pair(rootFor(button), true, true), pass = p && p.pass;
           if (!pass || button === pass) return false;
           if (button.hasAttribute('aria-pressed')) return false;
-          var label = [button.getAttribute('aria-label'), button.getAttribute('title'),
-            button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
+          var label = labelOf(button);
           if (notSignIn.test(label)) return false;
           // The field's own wrapper (no other text field in it) holds its eye or clear button,
           // unless the button says it signs in (a password step's arrow, e.g. Apple's).
@@ -759,11 +762,18 @@ import vane
           if (button && signInControl(button)) activateFormless(button);
           // Going elsewhere with the password still there: that sign-in did not happen.
           else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); formless = null; }
+          // Google's Next belongs to no form, so its username step is never submitted.
+          if (button && !(button.form && button.type === 'submit')) {
+            var label = labelOf(button), step = signsIn.test(label) && !notSignIn.test(label) && pair(rootFor(button), true);
+            if (step && !step.pass) offer(step);
+          }
         });
         credentialListener('keydown', function (e) {
-          if (!e.isTrusted || e.key !== 'Enter' || !pairFor(eventField(e), true)) return;
-          activated = { form: eventField(e).form, at: Date.now() };
-          activateFormless(eventField(e));
+          var field = eventField(e), p = e.isTrusted && e.key === 'Enter' && pairFor(field, true);
+          if (!p) return;
+          activated = { form: field.form, at: Date.now() };
+          activateFormless(field);
+          if (!p.pass && !field.form) offer(p);
         });
         listen(window, 'pagehide', function () {
           if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
