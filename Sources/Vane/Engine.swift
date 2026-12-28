@@ -3751,9 +3751,9 @@ package struct TitleReveal: Equatable, Sendable {
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
         // A masked field that nothing calls a password, on a page after a sign-in, is its code,
-        // unless it goes by the name the password's had.
+        // unless it goes by the name the password's had or the form sets a new one.
         let field = login["field"] as? String ?? ""
-        let code = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
+        let code = login["signIn"] as? Bool == true && login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
             && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
         guard !code else { return }
         if pressed != nil {

@@ -373,6 +373,9 @@ private final class PasswordReadGate: @unchecked Sendable {
             XCTAssertEqual(tab.pendingSave?.refused, again, field)
             try await post("account:'',password:'123456',attempt:'two',signIn:true,field:'\(field)'")
             XCTAssertEqual(tab.pendingSave?.password, again ? "123456" : "changed", field)
+            // A form that sets a new one is no code, whatever it is called.
+            try await post("account:'ada',password:'654321',attempt:'three',field:'New PIN'")
+            XCTAssertEqual(tab.pendingSave?.password, "654321", field)
         }
     }
 
