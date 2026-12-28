@@ -1151,6 +1151,7 @@ import VaneTools
         let (web, tab) = try page(r)
         try noDialog(tab)
         let image: NSImage
+        var cut: CGImage?
         if r.bool("full") {
             try onWeb(web)
             image = try await rendered { try await PageCapture.fullPage(in: web) }
@@ -1161,17 +1162,35 @@ import VaneTools
                 guard let box = point?["box"] as? [Double], box.count == 4 else { throw ControlError("page_error", "no box") }
                 let zoom = web.pageZoom
                 configuration.rect = CGRect(x: box[0] * zoom, y: box[1] * zoom, width: box[2] * zoom, height: box[3] * zoom)
+                if configuration.rect.height > web.bounds.height || configuration.rect.width > web.bounds.width {
+                    cut = try await cutOut(resolve(selector, tab), of: web)
+                }
             }
             configuration.afterScreenUpdates = true
             try onWeb(web)
             image = try await rendered { try await web.takeSnapshot(configuration: configuration) }
         }
         try onWeb(web)   // the tab may have moved on while the picture was taken
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        guard let cg = cut ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
             throw ControlError("failed", "could not encode the screenshot")
         }
         return ["png": png.base64EncodedString(), "width": cg.width, "height": cg.height]
+    }
+
+    /// An element bigger than the web view, out of a picture of the whole page: WebKit draws a
+    /// view's picture only as far as it is on screen. Nil when the page is too long for one.
+    private static func cutOut(_ selector: [String: Any], of web: WKWebView) async throws -> CGImage? {
+        try onWeb(web)
+        let whole = try? await rendered { try await PageCapture.fullPage(in: web) }
+        try Task.checkCancellation()
+        guard let whole, let drawn = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let box = try await js(web, """
+                const b = V.find(sel).getBoundingClientRect();
+                return [b.left + scrollX, b.top + scrollY, b.width, b.height];
+                """, ["sel": selector]) as? [Double], box.count == 4 else { return nil }
+        let x = CGFloat(drawn.width) / whole.size.width * web.pageZoom, y = CGFloat(drawn.height) / whole.size.height * web.pageZoom
+        return drawn.cropping(to: CGRect(x: box[0] * x, y: box[1] * y, width: box[2] * x, height: box[3] * y))
     }
 
     // MARK: Native input
