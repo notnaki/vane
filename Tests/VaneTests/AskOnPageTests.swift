@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 import XCTest
 @testable import vane
@@ -55,6 +56,22 @@ import XCTest
         XCTAssertGreaterThan(AppleAI.askPrompt(page: page, question: "首都は?", history: []).count, 8_000, "a cloud model has the room")
         XCTAssertEqual(AppleAI.deviceBudget(for: String(repeating: "word ", count: 5_000)), AppleAI.inputBudget)
         XCTAssertEqual(AppleAI.deviceBudget(for: ""), AppleAI.inputBudget)
+    }
+
+    func testAPDFIsReadFromItsFile() throws {
+        let file = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: file as CFMutableData)), mediaBox: &box, nil))
+        for words in ["Revenue grew by a third", "Costs fell by half"] {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 20, y: 100)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: [.font: NSFont.systemFont(ofSize: 14)])), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let text = try XCTUnwrap(AskOnPage.pdfText(file as Data))
+        XCTAssertTrue(text.contains("Revenue grew by a third") && text.contains("Costs fell by half"), text)
+        XCTAssertNil(AskOnPage.pdfText(Data("<!doctype html><p>A page".utf8)))
     }
 
     func testAskNeedsAPageAndANewDocumentEndsTheConversation() {
