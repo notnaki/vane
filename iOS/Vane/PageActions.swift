@@ -137,6 +137,20 @@ enum SitePrefs {
     private var portalChain = false
     /// The site whose https load failed before the login page: it never comes back over http unasked.
     private var portalAvoid: String?
+    /// A plain http address is tried over https first, as on the Mac and in Safari: most sites an old
+    /// link leads to have it. Where the try goes, and the sites tried since a page last came.
+    struct Upgrade: Equatable { var to: URL; var hosts: Set<String> }
+    private var upgrade: Upgrade?
+    /// Nil when only asking is left: that site sends https back to http, or it is a form, which can't be sent again.
+    nonisolated static func upgrade(_ request: URLRequest, after tried: Upgrade?) -> Upgrade? {
+        guard request.httpMethod ?? "GET" == "GET", let url = request.url, let host = url.host()?.lowercased(),
+              tried?.hosts.contains(host) != true,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "https"
+        if parts.port == 80 { parts.port = nil }
+        guard let to = parts.url else { return nil }
+        return Upgrade(to: to, hosts: (tried?.hosts ?? []).union([host]))
+    }
     /// Main-frame loads started, so a late answer acts only on the load it was about.
     private var loads = 0
     /// The main-frame load on its way: a late end of the one before it doesn't end this one.
@@ -213,10 +227,28 @@ enum SitePrefs {
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url.host()?.lowercased() != CaptivePortal.probe.host() {
             portalChain = false
         }
+        // Any load but that try, and where it is sent on to, ends it.
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), !Self.sameSite(url, upgrade?.to) { upgrade = nil }
         if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
-            // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
+            // A page that takes itself from https back to http is asked about, or the two would go round for good.
+            let from = webView.backForwardList.currentItem?.url
+            let sentBack = !tapped && from?.scheme?.lowercased() == "https" && Self.related(host, from?.host())
+            // Nor on a network still waiting for its login: every https load fails there.
+            if !sentBack, !CaptivePortal.active, let next = Self.upgrade(action.request, after: upgrade) {
+                upgrade = next
+                // The load below no longer carries the tap that asked for it.
+                if tapped { tab?.typed = next.to; tab?.guessed = false }
+                var request = action.request
+                request.url = next.to
+                request.mainDocumentURL = next.to
+                // As on the Mac: a site that never answers there would take a minute to say so.
+                request.timeoutInterval = 15
+                webView.load(request)
+                return
+            }
+            // A plain http page asks first, rather than load without a word or fail.
             // A page's own navigation is hushed after a Cancel; yours always asks.
             askInsecure(host, tapped: tapped) { [weak webView] in webView?.load(action.request) }
             return
@@ -440,17 +472,17 @@ enum SitePrefs {
         ask.addAction(UIAlertAction(title: "Continue", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
         Self.show(ask, done)
     }
-    /// An address typed without a scheme goes to https first. When nothing answers there (the
-    /// site has no https at all), offer its plain http version, as Safari does. Only then: a
-    /// link, a bookmark or a restored tab that fails stays failed.
+    /// An address typed without a scheme, or a plain http link, goes to https first. When nothing answers there (the
+    /// site has no https at all), offer its plain http version, as Safari does. Only then: an
+    /// https link, a bookmark or a restored tab that fails stays failed.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         if navigation === started { started = nil; tab?.provisional = false }
         // Replaced by a newer load (typed, or a policy change): the markers are that load's now.
         let e = error as NSError
         if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         // Spent on the first failure, so the http load WebKit upgrades back to https (HSTS) can't fall back again.
-        let guessed = tab?.guessed == true
-        tab?.typed = nil; tab?.guessed = false
+        let guessed = tab?.guessed == true, upgraded = upgrade
+        tab?.typed = nil; tab?.guessed = false; upgrade = nil
         portalChain = false
         let tapped = tapped
         // The check takes up to 5 s: by then you may have gone elsewhere, and this tab is left alone.
@@ -480,7 +512,8 @@ enum SitePrefs {
             return true
         }, otherwise: { [weak self] in
             guard let self, let webView = still() else { return }
-            if !guessed || !self.offerHTTP(after: e, in: webView) { self.tellFailed(e, in: webView, tapped: tapped) }
+            let http = failed.map { upgraded?.hosts.contains($0) == true } ?? false
+            if !(guessed || http) || !self.offerHTTP(after: e, in: webView, linked: http, tapped: tapped) { self.tellFailed(e, in: webView, tapped: tapped) }
         })
     }
     /// The page never came: say why, rather than leave a blank or unchanged page. Hushed like a
@@ -496,9 +529,9 @@ enum SitePrefs {
         tell.addAction(UIAlertAction(title: "OK", style: .default) { _ in MainActor.assumeIsolated { done(false) } })
         Self.show(tell, done)
     }
-    /// False when http isn't worth trying.
-    private func offerHTTP(after error: NSError, in webView: WKWebView) -> Bool {
-        guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
+    /// False when http isn't worth trying. `linked`: http is what was asked for, so a certificate error leads there too.
+    private func offerHTTP(after error: NSError, in webView: WKWebView, linked: Bool, tapped: Bool) -> Bool {
+        guard error.domain == NSURLErrorDomain, linked ? CaptivePortal.mayBePortal(error) : Self.httpFallbackCodes.contains(error.code),
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
@@ -507,7 +540,7 @@ enum SitePrefs {
         guard let http = parts.url else { return false }
         // Asked first, never swapped without a word.
         if SitePrefs.isLocal(host) { webView.load(URLRequest(url: http)); return true }
-        askInsecure(host, title: "Open the not secure version?", tapped: true) { [weak webView] in webView?.load(URLRequest(url: http)) }
+        askInsecure(host, title: "Open the not secure version?", tapped: tapped) { [weak webView] in webView?.load(URLRequest(url: http)) }
         return true
     }
     /// Nothing answered on https. Not a certificate error: that's someone answering, maybe not the site.
@@ -523,7 +556,7 @@ enum SitePrefs {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         started = nil; tab?.provisional = false
         questions.committed()
-        tab?.typed = nil; tab?.guessed = false
+        tab?.typed = nil; tab?.guessed = false; upgrade = nil
         portalChain = false
         tab?.recoverWhenShown = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.

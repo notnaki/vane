@@ -87,6 +87,19 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(questions.mayAsk(tapped: false), "A site you just let through may offer its download")
     }
 
+    /// Old links say http for sites that have https: that is tried before anything is said about them.
+    func testAPlainHttpLinkIsTriedOverHttpsOnce() throws {
+        let get = { (url: String) in URLRequest(url: URL(string: url)!) }
+        let first = try XCTUnwrap(PageDelegate.upgrade(get("http://News.example:80/a?b=c%20d#e"), after: nil))
+        XCTAssertEqual(first.to.absoluteString.lowercased(), "https://news.example/a?b=c%20d#e")
+        XCTAssertNil(PageDelegate.upgrade(get("http://news.example/a"), after: first), "sent back to http, it asks")
+        let next = try XCTUnwrap(PageDelegate.upgrade(get("http://www.news.example/a"), after: first), "sent on to another site")
+        XCTAssertNil(PageDelegate.upgrade(get("http://news.example/a"), after: next), "round in a circle")
+        var form = get("http://news.example/a")
+        form.httpMethod = "POST"
+        XCTAssertNil(PageDelegate.upgrade(form, after: nil))
+    }
+
     /// Cancelling a download must not leave the address bar, Reload or a new-window link dead.
     @MainActor func testWhatYouAskForCountsAsATapOnce() {
         let delegate = PageDelegate(), web = WKWebView()
