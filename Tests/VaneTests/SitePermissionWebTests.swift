@@ -246,6 +246,14 @@ import XCTest
         XCTAssertTrue(DevicesHooks.inUse(tab.id), "a page that records is not unloaded in the background")
     }
 
+    /// Only SPI tells that a page is given a window or the screen (`Tab.capturing`), and nothing
+    /// can be shared here: the question itself has to have an answer.
+    func testWebKitSaysWhetherAPageIsGivenTheScreen() async throws {
+        try await load("<p>First</p>")
+        XCTAssertEqual(tab.web.value(forKey: "_displayCaptureState") as? Int, 0)
+        XCTAssertFalse(tab.capturing)
+    }
+
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {
         try await load("<p>Location request</p>")
         try await visibleLocationDocument()

@@ -806,10 +806,15 @@ package struct TitleReveal: Equatable, Sendable {
     @Published package var pictureInPicture = false
     @Published package var inMeetCall = false
     /// Its page has the camera or the microphone, muted or not: a call with nobody speaking, a
-    /// recording. It makes no sound then, so nothing else says it is in use.
+    /// recording. Or it is given a window or the screen, which only SPI tells. It makes no sound
+    /// then, so nothing else says it is in use.
     package var capturing: Bool {
-        existingWeb.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+        guard let web = existingWeb else { return false }
+        if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+        return web.responds(to: Self.displayCaptureState)
+            && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
     }
+    private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
     /// The frame of this page that last said it holds a video, and so the frame ⌥⌘P and

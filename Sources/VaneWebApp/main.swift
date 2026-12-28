@@ -273,8 +273,11 @@ import WebKit
         if closing === window {
             closed = true
             touched.remove(ObjectIdentifier(web))
-            // A call would go on with nobody there to see it. The Dock opens the start page anyway.
-            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { web.loadHTMLString("", baseURL: nil) }
+            // A call would go on with nobody there to see it, and so would a shared screen. The Dock
+            // opens the start page anyway.
+            let sharing = web.responds(to: NSSelectorFromString("_displayCaptureState"))
+                && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
+            if sharing || web.cameraCaptureState != .none || web.microphoneCaptureState != .none { web.loadHTMLString("", baseURL: nil) }
             else { web.pauseAllMediaPlayback(completionHandler: nil) }
         } else if let child = popups.removeValue(forKey: closing) {
             touched.remove(ObjectIdentifier(child))
