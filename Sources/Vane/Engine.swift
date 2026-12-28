@@ -3640,7 +3640,7 @@ package struct TitleReveal: Equatable, Sendable {
             // The page a sign-in led to asks for the password again: the site refused the one sent.
             // Not where its field goes by another name that is no password's: a masked code.
             let field = body["field"] as? String ?? ""
-            let again = body["named"] as? Bool == true || field.isEmpty || field.hasPrefix("#") || field == sentPasswordField
+            let again = body["named"] as? Bool == true || field.isEmpty || field == sentPasswordField
             if again, subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
                (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
                offer.signedInFrom != nil, offer.signedInFrom == previousDocument, offer.origin == secureOrigin {
@@ -3751,15 +3751,15 @@ package struct TitleReveal: Equatable, Sendable {
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
         // A masked field that nothing calls a password, on a page after a sign-in, is its code,
-        // unless it goes by the name the password's had or the site has asked for that again.
+        // unless it goes by the name the password's had.
         let field = login["field"] as? String ?? ""
-        let unnamed = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField) && pendingSave?.refused != true
+        let code = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
+            && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
+        guard !code else { return }
         if pressed != nil {
             // A second click while the first one's navigation runs changes nothing.
-            let code = unnamed
-                && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
             guard subframe == nil, body["mainDocument"] as? Bool == true, Passwords.offersSaving(profileID: profileID),
-                  !(pressedLogin?.password == password && followedSubmission?.bound == true), !code else { return }
+                  !(pressedLogin?.password == password && followedSubmission?.bound == true) else { return }
             let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
             followedSubmission = follow
             sentPasswordField = field
@@ -3771,7 +3771,6 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        guard !unnamed || pendingSave?.origin != credential.origin else { return }
         sentPasswordField = field
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.

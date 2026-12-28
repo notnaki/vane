@@ -359,7 +359,7 @@ private final class PasswordReadGate: @unchecked Sendable {
         reader.matches = { _, _ in [] }
         reader.password = { _, _, _ in "saved" }
         reader.revision = { _, _, _ in nil }
-        for (sent, field, again) in [("pin", "code", false), ("pin", "pin", true), ("#3", "#1", true)] {
+        for (sent, field, again) in [("pin", "code", false), ("pin", "pin", true), ("#", "#", true), ("pin", "#", false)] {
             let tab = try await loadedTab(reader: reader)
             defer { tab.tearDown() }
             func post(_ body: String) async throws {
