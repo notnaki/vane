@@ -259,7 +259,7 @@ private final class PasswordReadGate: @unchecked Sendable {
         tab.offerSubmittedPassword(origin: PasswordOrigin(host: "worker.invalid"), account: "ada", password: "saved", attempt: "one")
         try await show("https://worker.invalid/code", in: tab)
         XCTAssertNil(tab.pendingSave, "nothing changed")
-        _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'',password:'123456',named:false}}); 0")
+        _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'',password:'123456',named:false,signIn:true}}); 0")
         try await Task.sleep(for: .milliseconds(100))
         try await show("https://app.invalid/", in: tab)
         try await Task.sleep(for: .milliseconds(200))
