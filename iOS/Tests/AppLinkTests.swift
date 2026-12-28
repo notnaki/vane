@@ -100,6 +100,21 @@ final class AppLinkTests: XCTestCase {
         XCTAssertNil(PageDelegate.upgrade(form, after: nil))
     }
 
+    /// A router answers https with a certificate of its own, which no phone trusts. A site must not get past that.
+    func testOnlyARouterFallsBackToHttpOverItsCertificate() {
+        func http(_ url: String, _ code: Int, linked: Bool = false) -> String? {
+            let error = NSError(domain: NSURLErrorDomain, code: code, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: url)!])
+            return PageDelegate.httpVersion(after: error, linked: linked)?.absoluteString
+        }
+        XCTAssertEqual(http("https://192.168.1.1/", NSURLErrorServerCertificateUntrusted), "http://192.168.1.1/")
+        XCTAssertNil(http("https://192.168.1.1:8443/", NSURLErrorServerCertificateUntrusted), "that port speaks https only")
+        XCTAssertEqual(http("https://192.168.1.1:8123/", NSURLErrorSecureConnectionFailed), "http://192.168.1.1:8123/")
+        XCTAssertNil(http("https://shop.example/", NSURLErrorServerCertificateUntrusted))
+        XCTAssertEqual(http("https://shop.example/", NSURLErrorCannotConnectToHost), "http://shop.example/")
+        XCTAssertEqual(http("https://shop.example/", NSURLErrorServerCertificateUntrusted, linked: true), "http://shop.example/", "an http link was to be http")
+        XCTAssertNil(http("https://192.168.1.1/", NSURLErrorNotConnectedToInternet))
+    }
+
     /// Cancelling a download must not leave the address bar, Reload or a new-window link dead.
     @MainActor func testWhatYouAskForCountsAsATapOnce() {
         let delegate = PageDelegate(), web = WKWebView()

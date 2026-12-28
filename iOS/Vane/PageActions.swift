@@ -530,15 +530,21 @@ enum SitePrefs {
         tell.addAction(UIAlertAction(title: "OK", style: .default) { _ in MainActor.assumeIsolated { done(false) } })
         Self.show(tell, done)
     }
-    /// False when http isn't worth trying. `linked`: http is what was asked for, so a certificate error leads there too.
-    private func offerHTTP(after error: NSError, in webView: WKWebView, linked: Bool, tapped: Bool) -> Bool {
-        guard error.domain == NSURLErrorDomain, linked ? CaptivePortal.mayBePortal(error) : Self.httpFallbackCodes.contains(error.code),
+    /// The plain http address to go to after `error`, or nil when that isn't worth trying. `linked`: http is what
+    /// was asked for, so a certificate error leads there too, as it does for a router, whose own certificate no
+    /// phone trusts. A port that was typed answers one or the other, so not then.
+    nonisolated static func httpVersion(after error: NSError, linked: Bool) -> URL? {
+        guard error.domain == NSURLErrorDomain,
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
-              let host = url.host()?.lowercased(),
-              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+              let host = url.host(), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let anyFailure = linked || (url.port == nil && SitePrefs.isLocal(host))
+        guard anyFailure ? CaptivePortal.mayBePortal(error) : httpFallbackCodes.contains(error.code) else { return nil }
         parts.scheme = "http"
         if parts.port == 443 { parts.port = nil }
-        guard let http = parts.url else { return false }
+        return parts.url
+    }
+    private func offerHTTP(after error: NSError, in webView: WKWebView, linked: Bool, tapped: Bool) -> Bool {
+        guard let http = Self.httpVersion(after: error, linked: linked), let host = http.host()?.lowercased() else { return false }
         // Asked first, never swapped without a word.
         if SitePrefs.isLocal(host) { webView.load(URLRequest(url: http)); return true }
         askInsecure(host, title: "Open the not secure version?", tapped: tapped) { [weak webView] in webView?.load(URLRequest(url: http)) }
