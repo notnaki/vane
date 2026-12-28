@@ -6,6 +6,9 @@ package enum CleanLink {
     private static let trackingNames: Set<String> = [
         "fbclid", "gclid", "dclid", "msclkid", "gbraid", "wbraid", "twclid", "ttclid",
         "yclid", "srsltid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl",
+        // The rest of what Firefox strips. Most name the one person a newsletter was sent to.
+        "_hsenc", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mkt_tok", "vero_id", "__s",
+        "oly_anon_id", "oly_enc_id", "wickedid", "ysclid", "_openstat",
     ]
 
     static func string(for url: URL) -> String {

@@ -36,7 +36,8 @@ package enum Feeds {
 
     /// How many entries a feed folder holds. A feed is a stream; past this it's an archive.
     package static let cap = 25
-    /// A feed bigger than this is not a feed anyone means to put in a sidebar.
+    /// How much of a feed or a page is read. A long-running podcast's feed goes on for many times
+    /// this, its newest episodes first.
     package static let maxBytes = 5_000_000
 
     /// The url, if it's somewhere a tab may go: http(s) with a host. A row is a tab, so never
@@ -51,7 +52,8 @@ package enum Feeds {
     }
 
     /// RSS 2.0, RSS 1.0 (RDF) or Atom, or nil when the body is none of those (an HTML page,
-    /// say, or a feed too broken to parse — a half-read feed would read as entries gone).
+    /// say, or a feed too broken to parse — a half-read feed would read as entries gone). One cut
+    /// at `maxBytes` ends mid-entry: the entries before it are whole.
     /// `base` is where it came from: a feed may name its pages relative to itself.
     package static func parse(_ data: Data, base: URL? = nil) -> Parsed? {
         let reader = Reader()
@@ -61,7 +63,7 @@ package enum Feeds {
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = false
         parser.delegate = reader
-        guard parser.parse(), reader.isFeed else { return nil }
+        guard parser.parse() || data.count >= maxBytes && !reader.raws.isEmpty, reader.isFeed else { return nil }
         return reader.result()
     }
 
@@ -180,7 +182,7 @@ package enum Feeds {
     }
 
     /// GET a feed or page: an ephemeral session with no cookies, no credentials and no shared
-    /// cache, so a feed folder tells the site nothing about who is reading it. Capped at
+    /// cache, so a feed folder tells the site nothing about who is reading it. Stops at
     /// `maxBytes`. Returns the body and the url it finally came from.
     package static func get(_ url: URL, profileID: UUID) async -> Result<(Data, URL), GitHub.Trouble> {
         guard web(url.absoluteString) != nil else { return .failure(.badQuery) }
@@ -205,11 +207,10 @@ package enum Feeds {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { return .failure(.offline) }
             guard (200..<300).contains(http.statusCode) else { return .failure(.refused(http.statusCode)) }
-            if http.expectedContentLength > maxBytes { return .failure(.refused(413)) }
             var data = Data()
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > maxBytes { return .failure(.refused(413)) }
+                if data.count == maxBytes { break }
             }
             return .success((data, http.url ?? url))
         } catch {
@@ -291,7 +292,8 @@ package enum Feeds {
     // MARK: Dates
 
     package static func date(_ raw: String) -> Date? {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Joined up: Science breaks its dates over three lines.
+        var s = raw.filter { !$0.isWhitespace }
         let iso = ISO8601DateFormatter()
         if let d = iso.date(from: s) { return d }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -299,11 +301,12 @@ package enum Feeds {
         // `dc:date` and Atom allow a bare day (W3CDTF): midnight UTC, as the feed gave no time.
         iso.formatOptions = [.withFullDate]
         if s.count == 10, let d = iso.date(from: s) { return d }
+        s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         // `yy`, not `yyyy`: RFC 822 dates may carry a two-digit year ("02 Dec 24"); `yy` reads both.
         for format in ["EEE, dd MMM yy HH:mm:ss zzz", "dd MMM yy HH:mm:ss zzz",
-                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z"] {
+                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mmXXXXX"] {
             f.dateFormat = format
             if let d = f.date(from: s) { return d }
         }
@@ -324,6 +327,8 @@ package enum Feeds {
         private var current: Raw?
         private var text = ""
         private var depth = 0
+        /// How deep the entry being read sits: only its own elements count.
+        private var entryDepth = 0
         /// The address relative links count from, one per open element (`xml:base`).
         var bases: [URL?] = [nil]
         /// Inside an Atom entry's `<source>`: the feed it was copied from, not the entry.
@@ -347,7 +352,7 @@ package enum Feeds {
             bases.append(attributes["xml:base"].flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } ?? base)
             if inSource || titleDepth.map({ depth > $0 }) == true { return }
             switch name {
-            case "item", "entry": current = Raw()
+            case "item", "entry": current = Raw(); entryDepth = depth
             case "source" where current != nil: inSource = true
             case "link" where attributes["href"] != nil:
                 // Atom: the alternate link (or a rel-less one) is the page.
@@ -384,11 +389,15 @@ package enum Feeds {
             if current != nil {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
+                // Google's blog puts each author's job in a `<title>` inside `<author>`.
+                case _ where depth != entryDepth: break
                 case "title": current?.title = value
                 case "description": current?.summary = value
                 case "link" where !value.isEmpty: current?.link = resolve(value)
                 case "guid": current?.guid = value
-                case "pubDate", "published", "updated", "dc:date":
+                // When it came out, not when it was last touched: WordPress writes `updated` first.
+                case "pubDate" where !value.isEmpty, "published" where !value.isEmpty: current?.date = value
+                case "updated", "dc:date":
                     if current?.date == nil { current?.date = value }
                 default: break
                 }
