@@ -136,7 +136,7 @@ struct ICloudSettings: View {
                     Footnote("Private browsing, cookies, website sign-ins, website storage, unsaved forms, active media, downloaded files, and in-progress downloads stay local. macOS keeps passkeys, not Vane. You may need to sign in to websites again on another Mac.")
                     Footnote("GitHub Live Folder definitions can sync, but GitHub authentication stays on each Mac: sign in again there. macOS permissions, extension grants, local paths, file access grants, biometric unlock, and certificate exceptions also stay local. Extension storage outside its sync namespace stays with the extension on each Mac.")
                     Footnote("Synced Boost scripts arrive disabled. Extensions need verification and this Mac’s consent before activation; Safari extensions need their host app installed here.")
-                    Footnote("Saved assets are limited to 32 MB each, with up to 256 MB per sync cycle. iCloud storage or transfer failures appear above; your local data and pending changes are kept.")
+                    Footnote("An Easel or saved article that does not fit in iCloud, alone or with the others, stays on this Mac only, and the status above says how many. iCloud storage or transfer failures appear above; your local data and pending changes are kept.")
                 }
             }
 
@@ -146,7 +146,7 @@ struct ICloudSettings: View {
                     SettingsRow("Remove selected iCloud data", icon: "trash.fill", tint: .red) {
                         Button("Remove iCloud Data…") { present(.remove) }.disabled(controller.busy)
                     }
-                    Footnote("Choose categories and confirm first. This pauses all sync on this Mac and keeps local copies. Other Macs pause the removed library categories until you deliberately enable them again. iCloud Keychain items have a separate removal section.")
+                    Footnote("Choose categories and confirm first. This pauses all sync on this Mac and keeps local copies. Other Macs pause the removed library categories until you deliberately enable them again, and iPhones and iPads remove their synced copies. iCloud Keychain items have a separate removal section.")
                 }
             }
         }
@@ -286,7 +286,7 @@ private struct ICloudRemovalReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Remove iCloud data?").font(.title2.weight(.semibold))
-            Text("Select the cloud copies to remove. All sync on this Mac pauses first. Local copies remain. Other Macs pause affected library categories and need deliberate re-enablement.")
+            Text("Select the cloud copies to remove. All sync on this Mac pauses first. Local copies remain. Other Macs pause affected library categories and need deliberate re-enablement. iPhones and iPads remove their synced copies.")
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
