@@ -46,6 +46,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private var stores: [UUID: Store] = [:]
     private var spacesCache: [UUID: (revision: Int, spaces: [Space])] = [:]
     private var remoteLoaded = false
+    /// This account's `remoteFile` is not there, or cannot be read. Its rows are lost, not deleted.
+    var remoteLost = false
     private var accountNamespace: String?
     private var remoteItems: [ICloudItem] = []
     /// Each pinned tab's title here as of the last capture; see `settledTitle`.
@@ -175,10 +177,6 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private func sendable(_ address: String) -> Bool { URL(string: address).map { web($0) && !$0.isTooLongToKeep } ?? false }
     /// A `sendable` address as another device gets it.
     private func handed(_ address: String) -> URL { let url = URL(string: address)!; return url.withoutSignIn ?? url }
-    private func read<T: Decodable>(_ type: T.Type, at file: URL, missing: T) throws -> T {
-        do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return missing }
-    }
     /// Every Mac has its own title for a pin ("Inbox (3)" on one, "Inbox (5)" on the other).
     /// Only a title that changed here goes out, or two Macs would answer each other forever.
     private func settledTitle(_ item: ICloudItem) throws -> ICloudItem {
@@ -1121,7 +1119,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     }
     private func loadRemote() throws {
         guard !remoteLoaded else { return }
-        let saved = try read(RemoteDisk.self, at: remoteFile, missing: RemoteDisk(items: [], deletedProfiles: [], deletedSpaces: []))
+        var saved = RemoteDisk(items: [], deletedProfiles: [], deletedSpaces: [])
+        do { saved = try JSONDecoder().decode(RemoteDisk.self, from: Data(contentsOf: remoteFile)); remoteLost = false }
+        catch where error is DecodingError || (error as? CocoaError)?.code == .fileReadNoSuchFile { remoteLost = true }
         let checkpoint = remoteCheckpoint()
         remoteItems = saved.items; deletedProfiles = saved.deletedProfiles
         // Legacy UUID-only entries were ambiguous across profile moves. The journal

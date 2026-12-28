@@ -602,6 +602,13 @@ import Foundation
             try await journal.bindAccount(account, allowMerge: false)
             guard admitted(token) else { return }
             try library?.setAccountNamespace(account)
+            if let library, library.remoteLost {
+                // What other devices have open, have downloaded or keep in folders in Today would
+                // count as deleted here. The journal still has it all, and this sync puts it back.
+                let theirs: Set<ICloudCategory> = [.openTabs, .recentlyClosedTabs, .downloadHistory, .sidebarFolders]
+                try await journal.noteLost(Dictionary(uniqueKeysWithValues: library.profiles.profiles.map { ($0.id, theirs) }))
+                library.remoteLost = false
+            }
             secrets?.setAccountNamespace(account)
             for adapter in adapters.compactMap({ $0 as? ICloudExtensionStorageAdapter }) {
                 try await adapter.bindAccount(account)
