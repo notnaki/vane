@@ -204,6 +204,12 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("Plan") && !text.contains("Related"), text)
     }
+    /// A Project Gutenberg book: its paragraphs stand in the page itself, its letters in boxes.
+    func testAPageWithNoBoxAroundItsTextIsReadWhole() async throws {
+        let result = try await extraction("<p>START \(prose)</p><p>\(prose)</p><div class='letter'><p>LETTER \(prose)</p></div><p>END \(prose)</p>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("START") && text.contains("LETTER") && text.contains("END"), text)
+    }
     /// BBC News, DER SPIEGEL, NBC News and WIRED as they are today: pictures and adverts cut the text in pieces.
     func testAnArticleInPiecesIsReadFromTheFirstToTheLast() async throws {
         func piece(_ inner: String) -> String { "<div class='row'><div><div><div class='rich-text'>\(inner)</div></div></div></div>" }

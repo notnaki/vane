@@ -498,9 +498,10 @@ extension Reader {
         if (role === 'navigation' || role === 'complementary' || role === 'banner') { b -= 40; }
         return b;
       }
-      function bump(e, s) {
-        if (!e || e === document.body || e === document.documentElement) { return; }
-        if (!scores.has(e)) { scores.set(e, seed(e)); cands.push(e); }
+      // The page itself only for its own paragraphs: a plain page, or a Project Gutenberg book.
+      function bump(e, s, own) {
+        if (!e || e === document.documentElement || (e === document.body && !own)) { return; }
+        if (!scores.has(e)) { scores.set(e, e === document.body ? 0 : seed(e)); cands.push(e); }
         scores.set(e, scores.get(e) + s);
       }
 
@@ -517,7 +518,7 @@ extension Reader {
         var s = 1 + (t.split(/[,，、]/).length - 1) + Math.min(t.length / 100, 3);
         var p1 = (T(block) === 'TD' || T(block) === 'DIV') ? block : block.parentElement;
         var p2 = p1 && p1.parentElement, p3 = p2 && p2.parentElement;
-        bump(p1, s); bump(p2, s / 2); bump(p3, s / 3);
+        bump(p1, s, true); bump(p2, s / 2); bump(p3, s / 3);
       }
 
       var best = null, bestScore = 0;
