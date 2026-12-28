@@ -85,11 +85,13 @@ native `declarativeNetRequest` path and do not use this adapter.
 Rules attach only to normal browsing controllers in the installation's profile,
 including controllers already created before installation. They do not attach to
 another profile, private pages, or extension pages. Disable, removal and host
-retirement detach them. Restricted or denied website access pauses global rules;
-the adapter never broadens an extension's permissions. Vane's independent built-in
+retirement detach them. A site you turn the extension off on is treated like one of
+uBlock's trusted sites; any other restricted or denied website access pauses global rules.
+The adapter never broadens an extension's permissions. Vane's independent built-in
 blocker and its site exceptions keep their own controls.
 
-Settings are checked between compiles on a two-second timer. Compilation runs off
+uBlock's background page reports a change to its filters; a check every ten minutes is the
+fallback. Compilation runs off
 the main actor before WebKit compiles its rule lists. A final settings read rejects
 a policy changed during compilation. Compiled identifiers include the installation
 and rule-content hash; unchanged policies reuse the same cache entries, and a

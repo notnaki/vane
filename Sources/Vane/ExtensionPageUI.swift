@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// Retained by the host while options or a popup is presented. Intercept file
 /// selection and preserve the SDK's other UI/navigation delegate behavior.
@@ -13,18 +14,26 @@ import WebKit
     var hasView: Bool { web != nil }
     private let requestID = UUID()
     private let isEnabled: () -> Bool
+    private let openLink: (URL) -> Void
+    private let saveFile: (WKDownload, WKWebView) -> Void
     private let didClose: (ExtensionPageUI) -> Void
     private var observers: [NSObjectProtocol] = []
     private weak var popover: NSPopover?
     private weak var window: NSWindow?
+    private var dialog: (alert: StyledAlert, answer: @MainActor (Bool) -> Void)?
+    private var dialogPolicy = PageDialogPolicy()
 
     init(web: WKWebView, context: WKWebExtensionContext, isEnabled: @escaping () -> Bool,
+         openLink: @escaping (URL) -> Void,
+         saveFile: @escaping (WKDownload, WKWebView) -> Void,
          didClose: @escaping (ExtensionPageUI) -> Void = { _ in }) {
         originalUIDelegate = web.uiDelegate
         originalNavigationDelegate = web.navigationDelegate
         self.web = web
         self.context = context
         self.isEnabled = isEnabled
+        self.openLink = openLink
+        self.saveFile = saveFile
         self.didClose = didClose
     }
 
@@ -48,6 +57,7 @@ import WebKit
     private func observeClose(_ name: NSNotification.Name, object: AnyObject) {
         observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                SitePermissionPrompt.uncoveredAt = .now // a question under it starts its wait again
                 guard let self else { return }
                 self.invalidate()
                 self.didClose(self)
@@ -55,7 +65,13 @@ import WebKit
         })
     }
 
-    func cancel() { FileUploads.cancel(tabID: requestID) }
+    func cancel() {
+        FileUploads.cancel(tabID: requestID)
+        guard let sheet = dialog?.alert.window else { return }
+        endDialog(false)
+        sheet.sheetParent?.endSheet(sheet, returnCode: .abort)
+        sheet.orderOut(nil)
+    }
 
     func invalidate() {
         cancel()
@@ -79,8 +95,102 @@ import WebKit
             }, completion: completionHandler)
     }
 
+    /// alert(), confirm() and prompt() as sheets, as a tab shows them (`PageDialogs`). WebKit's
+    /// own popup delegate has none, and then confirm() is silently false. Answers exactly once.
+    private func ask(_ message: String, _ frame: WKFrameInfo, cancellable: Bool = true, field: NSTextField? = nil,
+                     answer: @escaping @MainActor (Bool) -> Void) {
+        let host = frame.securityOrigin.host
+        guard isEnabled(), dialog == nil, let context, let window = web?.window, window.isVisible,
+              window.attachedSheet == nil, !dialogPolicy.isSuppressed(host) else { answer(false); return }
+        let alert = StyledAlert()
+        // Names the frame's own site, so an embedded page can't pass as the extension.
+        let name = host.lowercased() == context.baseURL.host?.lowercased() ? context.webExtension.displayName ?? "This extension" : host
+        alert.messageText = name.isEmpty ? "An embedded page says" : "\(name) says"
+        alert.informativeText = PageDialogs.clipped(message)
+        alert.symbol = cancellable ? (field == nil ? "questionmark.bubble" : "character.cursor.ibeam") : "text.bubble"
+        alert.addButton(withTitle: "OK")
+        if cancellable { alert.addButton(withTitle: "Cancel") }
+        if let field {
+            field.frame = CGRect(x: 0, y: 0, width: 280, height: 24)
+            field.setAccessibilityLabel(alert.informativeText)
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+        }
+        if dialogPolicy.offersSuppression(host) {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Don’t let this page show more dialogs"
+        }
+        dialog = (alert, answer)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            SitePermissionPrompt.uncoveredAt = .now
+            self?.dialogPolicy.dismissed(host, suppress: alert.suppressionButton?.state == .on)
+            self?.endDialog(response == .alertFirstButtonReturn)
+        }
+    }
+
+    private func endDialog(_ accepted: Bool) {
+        guard let answer = dialog?.answer else { return }
+        dialog = nil
+        answer(accepted)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor () -> Void) {
+        ask(message, frame, cancellable: false) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (Bool) -> Void) {
+        ask(message, frame, answer: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (String?) -> Void) {
+        let field = NSTextField(string: WebAppRules.fieldText(defaultText))
+        ask(prompt, frame, field: field) { accepted in completionHandler(accepted ? field.stringValue : nil) }
+    }
+
+    /// Whether the extension's own page asks, not a website in a frame of it.
+    private func isOwn(_ action: WKNavigationAction) -> Bool {
+        guard let host = context?.baseURL.host?.lowercased() else { return false }
+        return (action.sourceFrame as WKFrameInfo?)?.securityOrigin.host.lowercased() == host
+    }
+
+    /// An action popup and a side panel open their own new-window links. An options window has
+    /// no delegate that does, and WebKit drops the link.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let original = originalUIDelegate,
+           original.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) {
+            return original.webView?(webView, createWebViewWith: configuration, for: action, windowFeatures: windowFeatures)
+        }
+        if isEnabled(), isOwn(action), let url = action.request.url { openLink(url) }
+        return nil
+    }
+
+    /// "Save and close" in an options window. A popup and a side panel close themselves.
+    func webViewDidClose(_ webView: WKWebView) {
+        if let original = originalUIDelegate, original.responds(to: NSSelectorFromString("webViewDidClose:")) {
+            original.webViewDidClose?(webView)
+        } else { webView.window?.close() }
+    }
+
+    /// "Export settings": a link with the download attribute is a file to save. No delegate
+    /// under this one saves any, and allowed, it would load in place of the page.
+    private func savesFile(_ action: WKNavigationAction) -> Bool {
+        action.shouldPerformDownload && action.targetFrame != nil && isOwn(action)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        saveFile(download, webView)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if savesFile(action) { decisionHandler(.download); return }
         if action.targetFrame?.isMainFrame == true { cancel() }
         if let original = originalNavigationDelegate,
            original.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
@@ -91,6 +201,10 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        if savesFile(action) {
+            decisionHandler(.download, action.targetFrame?.isMainFrame == false ? WKWebpagePreferences() : preferences)
+            return
+        }
         // WebKit can defer starting navigation until the open-panel reply. Cancel at
         // policy admission and forward exactly one of the original policy variants.
         if action.targetFrame?.isMainFrame == true { cancel() }

@@ -29,8 +29,15 @@ import vane
     static let gestureEvent = "vane-file-access-request"
     /// Bytes per message each way. Base64 makes each about 5.6 MB of text.
     nonisolated static let chunk = 4 * 1024 * 1024
-    /// Open `createWritable()` streams per document.
-    static let maxWritables = 32
+    /// Open `createWritable()` streams per document. Sites save the files of a folder all at once.
+    static let maxWritables = 128
+    /// macOS lets an app open 256 files until it asks for more, and those streams could take them all.
+    private static let raiseFileLimit: Void = {
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0, limit.rlim_cur < 1024 else { return }
+        limit.rlim_cur = min(1024, limit.rlim_max)
+        _ = setrlimit(RLIMIT_NOFILE, &limit)
+    }()
 
     /// One request per real input event: `isActive` stays true for seconds after a click, so
     /// without `used` one click could chain picker after picker.
@@ -153,6 +160,12 @@ import vane
       method(F, 'getFile', async function () {
         const s = slot(this, 'file'), parts = [];
         if (s.file) return s.file;
+        // The page already holds a dropped file, of any size: that one, until the file changes.
+        if (s.dropped) {
+          const now = await call('read', { h: ref(s), at: 0, probe: true });
+          if (now.size === s.dropped.size && now.modified === s.dropped.modified) return s.dropped.file;
+          s.dropped = null;
+        }
         let info = null, at = 0;
         for (;;) {
           const r = await call('read', { h: ref(s), at, ...(info ? { size: info.size, modified: info.modified } : {}) });
@@ -244,6 +257,8 @@ import vane
         else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         else if (tag(data) === '[object ArrayBuffer]' || tag(data) === '[object SharedArrayBuffer]') bytes = new Uint8Array(data);
         else throw new TypeError('The provided value is not of type (BufferSource or Blob or USVString or WriteParams).');
+        // Sent in pieces, and the page may use its buffer again, or WebAssembly take it away, before the last one.
+        if (bytes.length > CHUNK) bytes = bytes.slice();
         let offset = 0;
         do {
           await call('write', { id, data: toBase64.call(bytes.slice(offset, offset + CHUNK)), ...(offset ? {} : at) });
@@ -327,7 +342,11 @@ import vane
           const index = drop ? Array.from(drop.items).filter(item => item.kind === 'file').indexOf(this) : -1;
           // A pasted item is not the last drop's file of that name.
           const found = event && event.type === 'paste' ? null : await call('dropped', { name: file.name, index }).catch(() => null);
-          if (found) return make(found.root, [], found.kind, found.name);
+          if (found) {
+            const handle = make(found.root, [], found.kind, found.name);
+            if (found.size !== undefined) slots.get(handle).dropped = { file, size: found.size, modified: found.modified };
+            return handle;
+          }
           if (folder) return null;
           // A picture from Photos or another page, or a protected place: what the page was given, to read only.
           const handle = make('', [], 'file', file.name);
@@ -491,6 +510,9 @@ import vane
     }
     private static var sessions: [UUID: Session] = [:]
 
+    /// Something is written and not saved yet: it goes when the page does.
+    static func isWriting(tabID: UUID) -> Bool { sessions[tabID].map { !$0.swaps.isEmpty } ?? false }
+
     /// A new document, or none. A navigation that has only started takes the picker and the
     /// bubble down but keeps the grants, because it may yet turn into a download.
     static func endDocument(tabID: UUID, navigationStarted: Bool = false) {
@@ -612,15 +634,18 @@ import vane
             let placed = session.dropped.indices.contains(index) && same.contains(session.dropped[index]) ? session.dropped[index] : nil
             guard let path = placed ?? (same.count == 1 ? same[0] : nil) else { return nil }
             let rules = FileAccessDisk.defaultRules
-            let root = try await io { () throws(FileAccessError) in
+            let (root, seen) = try await io { () throws(FileAccessError) -> (Root, FileAccessDisk.Chunk?) in
                 guard let kind = FileAccessDisk.kind(path) else { throw .notFound }
-                return Root(path: try FileAccessDisk.picked(path, kind: kind, create: false, rules: rules), kind: kind, name: name)
+                let real = try FileAccessDisk.picked(path, kind: kind, create: false, rules: rules)
+                return (Root(path: real, kind: kind, name: name), try? FileAccessDisk.read(real, at: 0, length: 0, expect: nil))
             }
             guard current else { throw .abort }
             // To read, as the page can already; to change it, it asks. An earlier "Don't Allow" stands.
             let token = register(root, scope: scope)
             session.grant(token, .read)
-            return ["root": token, "kind": root.kind.rawValue, "name": root.name]
+            var reply: [String: Any] = ["root": token, "kind": root.kind.rawValue, "name": root.name]
+            if let seen { reply["size"] = seen.size; reply["modified"] = seen.modified }
+            return reply
         case "query":
             let mode = try Mode(body["mode"])
             guard let token = (body["h"] as? [String: Any])?["root"] as? String else { return "prompt" }
@@ -693,8 +718,9 @@ import vane
             let size = try offset(body["size"]), modified = try offset(body["modified"])
             let expect = size.flatMap { size in modified.map { (size: size, modified: $0) } }
             let name = target.root.name, last = target.path.last ?? name
+            let length = body["probe"] as? Bool == true ? 0 : chunk
             let piece = try await io { () throws(FileAccessError) in
-                let piece = try FileAccessDisk.read(try target.resolve(), at: at, length: chunk, expect: expect)
+                let piece = try FileAccessDisk.read(try target.resolve(), at: at, length: length, expect: expect)
                 return (data: piece.data.base64EncodedString(), size: piece.size, modified: piece.modified)
             }
             guard current else { throw .abort }
@@ -713,6 +739,7 @@ import vane
             guard session.swaps.count < maxWritables else {
                 throw FileAccessError(name: "QuotaExceededError", message: "Too many files are open for writing.")
             }
+            _ = raiseFileLimit
             let keep = body["keep"] as? Bool ?? false
             let swap = try await io { () throws(FileAccessError) in
                 try FileAccessDisk.openSwap(try target.resolve(), keepExistingData: keep)

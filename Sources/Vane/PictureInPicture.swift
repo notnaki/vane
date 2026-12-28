@@ -34,11 +34,11 @@ extension WKContentWorld {
       function current() { var v = presented && presented.deref(); return v && (v.isConnected || inPiP(v)) ? v : null; }
       function inPiP(v) { return v.webkitPresentationMode === 'picture-in-picture'; }
       // Whether the inline that is about to happen is one *we* asked for. The PiP window's
-      // ⤢ leaves picture-in-picture still playing, which is the user asking for the tab
+      // return button leaves picture-in-picture still playing, which is the user asking for the tab
       // back; this is how that is told apart from our own auto-exit.
       var ours = false;
       // The mode before this one. Leaving *fullscreen* lands in the same listener as
-      // leaving picture-in-picture, still playing, and only the latter is a ⤢.
+      // leaving picture-in-picture, still playing, and only the latter is that button.
       var last = 'inline';
       function biggest(which) {
         var vs = Array.prototype.slice.call(document.querySelectorAll('video'));
@@ -49,7 +49,7 @@ extension WKContentWorld {
         });
         return vs[0];
       }
-      // Muted is the tell of a decorative loop — autoplay only works muted, so Apple's
+      // Muted is the tell of a decorative loop: autoplay only works muted, so Apple's
       // product animations and hero reels all are. What the user is watching makes sound,
       // except a call: WebRTC shows the camera muted and plays the voice through <audio>.
       function silent(v) {
@@ -79,15 +79,15 @@ extension WKContentWorld {
         ours = false;
         var from = last;
         last = mode;
-        // Left picture-in-picture by any route — the PiP window's own close button, the
-        // page's controls, going fullscreen — so our claim on it is over. Without this a
+        // Left picture-in-picture by any route (the PiP window's own close button, the
+        // page's controls, going fullscreen), so our claim on it is over. Without this a
         // detach the *user* started next would be read as ours and yanked back inline.
         if (mode !== 'picture-in-picture') { autoed = false; }
         webkit.messageHandlers.vanepip.postMessage({mode: mode, source: e.target.getAttribute('data-vane-media-source')});
         // The PiP window has two buttons and the page cannot see either. WebCore tells them
         // apart for us: -pipActionStop: (×) pauses the element and *then* exits, while
-        // -pipShouldClose: (⤢) exits still playing. So an inline nobody here asked for, with
-        // the video still running, is the user hitting ⤢ — "put this back and take me to it".
+        // -pipShouldClose: (the return button) exits still playing. So an inline nobody here asked for, with
+        // the video still running, is the user hitting it: "put this back and take me to it".
         // × lands here paused and says nothing extra: the video is home, and no tab switches.
         if (mode === 'inline' && from === 'picture-in-picture' && !mine && !e.target.paused) {
           webkit.messageHandlers.vanepip.postMessage('return');
@@ -130,7 +130,7 @@ extension WKContentWorld {
         }
         return 'kept';
       }
-      // ⌥⌘P. Whatever it does, this detach is the user's from here on: coming back to the
+      // Option-Cmd-P. Whatever it does, this detach is the user's from here on: coming back to the
       // tab must not undo a picture-in-picture they asked for by hand.
       async function toggle() {
         var request = ++presentationRequest;
@@ -234,7 +234,7 @@ extension WKContentWorld {
       // Non-writable and non-enumerable: a page cannot swap either helper for its own
       // function and have us call it. ponytail: the names are still *readable*, so a page
       // that goes looking can tell it is in Vane. Ceiling: no global at all, which needs the
-      // handler map somewhere a page cannot reach — see MediaPlayer.swift for why that is
+      // handler map somewhere a page cannot reach; see MediaPlayer.swift for why that is
       // not free.
       Object.defineProperty(window, '__vanePiP', { value: toggle });
       Object.defineProperty(window, '__vanePiPAuto', { value: auto });
@@ -391,6 +391,11 @@ extension WKContentWorld {
                 let frames = NSApp.windows.filter { NSStringFromClass(type(of: $0)) == "PIPPanel" && $0.isVisible }
                     .map(\.frame) + [lastPanelFrame].compactMap { $0 }
                 panelMouseUp = lands(point, onAnyOf: frames) ? time : 0
+                // The last video is back: Vane need not wake for every click in other apps.
+                if let monitor = panelClickMonitor, !TabStore.all.contains(where: { $0.everyTab.contains { $0.pictureInPicture } }) {
+                    NSEvent.removeMonitor(monitor)
+                    panelClickMonitor = nil
+                }
             }
         }
     }
@@ -444,6 +449,8 @@ extension WKContentWorld {
         }
         // The other pane of a split, or the same page in another window, is still on screen.
         guard !CallPopout.visibleInBrowser(tab, excluding: minimizingWindow) else { return }
+        // So are slides on a projector, and WebKit ends full screen when a video of theirs pops out.
+        if let web = tab.existingWeb, WebHost.isOnAnotherDisplay(web) { return }
         // The page has already popped out what it wants on screen.
         guard !DocumentPictureInPicture.isOpen(from: tab) else { return }
         PiPMinimizeControls.prepare(for: tab)

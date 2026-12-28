@@ -44,6 +44,57 @@ import XCTest
         XCTAssertEqual(reopened, Data("token".utf8))
     }
 
+    /// Quit between the two files: the old token is past the records just dropped, and used
+    /// again it would leave them out for good.
+    func testATokenFromBeforeRecordsWereDroppedIsNotUsed() async throws {
+        let directory = try root(), journal = try ICloudJournal(directory: directory, deviceID: "a")
+        try await journal.capture([setting("google")], enabled: [.search])
+        try await journal.setEngineState(Data("token".utf8))
+        let file = directory.appendingPathComponent("icloud-journal-token.json"), token = try Data(contentsOf: file)
+        try await journal.reset([.search])
+        try token.write(to: file)
+        let reopened = try await ICloudJournal(directory: directory, deviceID: "a").engineState
+        XCTAssertNil(reopened)
+    }
+
+    /// Years of history do not fit one exchange. Each takes a part, however large its first record.
+    func testALongFirstSyncIsSentInParts() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a")
+        let items: [ICloudItem] = ["a", "b", "c"].map { ICloudItem(category: .search, id: $0, fields: ["value": Data(count: 1000)]) }
+        try await journal.capture(items, enabled: [.search])
+        var sent: [String] = []
+        for _ in items {
+            let part = await journal.outgoing(enabled: [.search], bytes: 1)
+            sent += part.map { $0.id }
+            try await journal.acknowledge(part)
+        }
+        XCTAssertEqual(sent, ["a", "b", "c"])
+        let left = await journal.pending(enabled: [.search])
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    /// A disk copied to a second Mac, both in use. The tabs filed under the shared identity stay
+    /// with the Mac that keeps it: not having them here is not closing them.
+    func testACopiedMacTakesItsOwnIdentityAndLeavesTheOthersTabsOpen() async throws {
+        let here = try ICloudJournal(directory: root(), deviceID: "copied"), there = try ICloudJournal(directory: root(), deviceID: "copied")
+        let tabs = ICloudItem(category: .openTabs, id: "copied", fields: ["tabs": Data("x".utf8)]), both: Set<ICloudCategory> = [.openTabs, .search]
+        try await here.capture([tabs, setting("google")], enabled: both)
+        try await here.acknowledge(await here.pending(enabled: both))
+        for name in ["a", "b", "c"] { try await there.capture([setting(name)], enabled: [.search]) }
+        try await here.merge(await there.pending(enabled: [.search]))
+        let once = await here.sharesDevice
+        XCTAssertFalse(once, "once can be this Mac's own past, from before its disk was restored")
+        try await there.capture([setting("d")], enabled: [.search])
+        try await here.merge(await there.pending(enabled: [.search]))
+        let twice = await here.sharesDevice
+        XCTAssertTrue(twice)
+        try await here.adopt(device: "own")
+        try await here.capture([setting("d")], enabled: both)
+        let deleted = await here.deleted(enabled: [.openTabs]), device = await here.deviceID
+        XCTAssertEqual(deleted, [])
+        XCTAssertEqual(device, "own")
+    }
+
     /// 0.3.1 dropped History from the journal when it was turned off, but kept the token past it.
     func testHistoryTurnedOffBeforeTheUpdateIsFetchedAgain() async throws {
         for (epochs, token) in [([.search: "s", .history: "h"], nil), ([.search: "s"], Data("token".utf8))] as [([ICloudCategory: String], Data?)] {
@@ -144,12 +195,63 @@ import XCTest
         try await journal.capture(items, enabled: categories)
         try await journal.markApplied(items, enabled: categories)
         try await journal.acknowledge(await journal.pending(enabled: categories))
-        try await journal.noteLostSpaces(of: [profile])
+        try await journal.noteLost([profile: ICloudJournal.inSpaces])
         try await journal.observeAncestorInventory([])
         try await journal.capture([items[1]], enabled: categories)
         let left = await journal.items(enabled: categories), pending = await journal.pending(enabled: categories)
         XCTAssertEqual(left.count, 2)
         XCTAssertTrue(pending.isEmpty)
+    }
+
+    /// A file gone at launch is lost, not emptied: the first sync must not repeat it everywhere.
+    func testFilesMissingAtLaunchAreLostNotDeleted() throws {
+        let directory = try root(), profile = ProfileManager.defaultID
+        ICloudController.markMissingFiles(of: [profile], in: directory)
+        XCTAssertTrue(try ICloudJournal.lost(in: directory).isEmpty, "iCloud was never on")
+        try Data("{}".utf8).write(to: ICloudJournal.file(in: directory))
+        try Data("[]".utf8).write(to: ProfileManager.spacesURL(for: profile, in: directory))
+        try Data("{}".utf8).write(to: EaselStore.file(profileID: profile, directory: directory))
+        try Data().write(to: ProfileManager.dbURL(for: profile, in: directory))
+        ICloudController.markMissingFiles(of: [profile], in: directory)
+        let expected: Set<ICloudCategory> = [.bookmarks, .history, .readingQueue, .offlineArticles, .spaceTemplates, .extensions, .extensionSyncData]
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: expected])
+        try ICloudJournal.markLost([profile: ICloudJournal.inSpaces], in: directory)
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: expected.union(ICloudJournal.inSpaces)])
+        // As the nightlies before this wrote it: Spaces alone.
+        try Data((profile.uuidString + "\n").utf8).write(to: ICloudJournal.lostMarker(in: directory))
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: ICloudJournal.inSpaces])
+    }
+
+    /// A profile an older profile list leaves out is lost here, not deleted.
+    func testAProfileMissingFromTheListIsNotDeletedElsewhere() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a"), lost = UUID(), other = UUID()
+        func fence(_ id: UUID) -> ICloudDeletionFence { ICloudDeletionFence(kind: .profile, profileID: id, id: id.uuidString) }
+        func bookmark(_ id: UUID) -> ICloudItem { ICloudItem(category: .bookmarks, id: "b", profileID: id, fields: ["title": Data("1".utf8)]) }
+        try await journal.observeAncestorInventory([fence(lost), fence(other)])
+        try await journal.capture([bookmark(lost), bookmark(other)], enabled: [.bookmarks])
+        try await journal.acknowledge(await journal.pending(enabled: [.bookmarks]))
+        try await journal.noteLost([lost: Set(ICloudCategory.allCases)])
+        try await journal.observeAncestorInventory([fence(other)])
+        try await journal.capture([], enabled: [.bookmarks])
+        let fences = await journal.deletionFences(), left = await journal.items(enabled: [.bookmarks])
+        XCTAssertTrue(fences.isEmpty)
+        XCTAssertEqual(left.compactMap(\.profileID), [lost], "a deletion in another profile still goes out")
+    }
+
+    /// Nor is one with no file left here, when the list itself was made again.
+    func testNoProfileIsDeletedElsewhereByAListMadeAgain() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a"), lost = UUID(), first = ProfileManager.defaultID
+        func fence(_ id: UUID) -> ICloudDeletionFence { ICloudDeletionFence(kind: .profile, profileID: id, id: id.uuidString) }
+        let item = ICloudItem(category: .bookmarks, id: "b", profileID: lost, fields: ["title": Data("1".utf8)])
+        try await journal.observeAncestorInventory([fence(lost), fence(first)])
+        try await journal.capture([item], enabled: [.bookmarks])
+        try await journal.acknowledge(await journal.pending(enabled: [.bookmarks]))
+        try await journal.noteLost(besides: [first])
+        try await journal.observeAncestorInventory([fence(first)])
+        try await journal.capture([], enabled: [.bookmarks])
+        let fences = await journal.deletionFences(), left = await journal.items(enabled: [.bookmarks])
+        XCTAssertTrue(fences.isEmpty)
+        XCTAssertEqual(left, [item])
     }
 
     func testAProfileDeletedElsewhereBeforeThisMacJoinedStaysHere() async throws {

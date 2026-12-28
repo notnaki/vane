@@ -660,6 +660,24 @@ import XCTest
         XCTAssertEqual(tab.currentURL, destination)
     }
 
+    /// A link clicked before the page had finished put the link's address in History, under the
+    /// title of the page it was on, before anything of it had arrived.
+    func testLinkClickedBeforeThePageFinishedIsNotAVisitYet() async throws {
+        server.pages["/unfinished"] = "<title>Unfinished</title><img src='/held-image'>"
+        server.heldPaths = ["/held-image", "/not-yet"]
+        defer { server.heldPaths = [] }
+        let destination = try server.url("/not-yet", host: "localhost")
+        tab.go(try server.url("/unfinished"))
+        try await compatibilityWait {
+            self.tab.loading && self.tab.web.title == "Unfinished"
+                && self.server.requests.contains { $0.hasPrefix("GET /held-image ") }
+        }
+        _ = try await tab.web.evaluateJavaScript("location.href = '\(destination.absoluteString)'; void 0")
+        try await compatibilityWait { self.server.requests.contains { $0.hasPrefix("GET /not-yet ") } }
+        _ = await tab.history.flushPendingWrites()
+        XCTAssertFalse(tab.history.recent().contains { $0.url == destination.absoluteString })
+    }
+
     func testNewNavigationDismissesPendingHTTPAuthentication() async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.titled], backing: .buffered, defer: false)

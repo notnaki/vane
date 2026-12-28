@@ -138,7 +138,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     var onVisitsDeleted: ([Visit]) -> Void = { _ in }
     nonisolated static let file = Store.directory.appending(path: "library.json")
     private let file = Library.file
-    /// The saved library couldn't be read, so this one began empty. Kept across launches until
+    /// The saved library couldn't be read, or went missing, so this one began empty. Kept across launches until
     /// `restore`: captured before that, everything missing would read as deleted here and
     /// iCloud would delete it on every device.
     private(set) var lost = UserDefaults.standard.bool(forKey: "libraryLost")
@@ -155,7 +155,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         if let data = Store.read(file) {
             do { items = try JSONDecoder().decode([String: ICloudItem].self, from: data) }
             catch { Store.keepUnreadable(file); setLost(true) }
-        } else { unread = FileManager.default.fileExists(atPath: file.path) }
+        } else if FileManager.default.fileExists(atPath: file.path) { unread = true }
+        // A sync writes this file before its journal records what was in it: the journal alone means
+        // the file went missing, not that anything in it was deleted.
+        else if FileManager.default.fileExists(atPath: ICloudJournal.file(in: Store.directory).path) { setLost(true) }
         keepASpace()
     }
     /// There is always a Space to be in, as when the app first opens.
@@ -242,6 +245,12 @@ struct RemoteTab: Codable, Equatable, Identifiable {
                 .reduce(into: [:]) { pins, row in if pins[row.url] == nil { pins[row.url] = row } }
         }
         return pins[url]
+    }
+    /// Whether a favourite, or a pin outside a locked folder, opens this page in this Space.
+    func opensFreely(_ url: URL, space: UUID) -> Bool {
+        if pin(url, space: space) != nil { return true }
+        guard let profile = spaces.first(where: { $0.id == space })?.profileID else { return false }
+        return favourites(profile: profile).contains { $0.url == url }
     }
     /// The addresses of the pins in locked folders, in every Space.
     var lockedHomes: Set<URL> {

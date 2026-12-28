@@ -21,7 +21,8 @@ storage, and extensions. Favourites are shared within a profile.
 - **Switch:** **Spaces → Profiles**, or pick one of the profile's Spaces.
 
 Deleting a profile removes its history, bookmarks, passwords, cookies, archived tabs,
-captures saved to Media and extensions, including their stored data. You can't delete the last profile. Back up
+captures saved to Media and extensions, including their stored data. Every local recovery
+point goes too, since each one holds that profile's data. You can't delete the last profile. Back up
 first, and export passwords separately: backups don't contain them.
 
 Library shows downloads, media, Spaces, Easels, Boosts, archived tabs and offline articles
@@ -81,9 +82,8 @@ What each browser brings with **Import History & Bookmarks…**:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | ✓ optional | CSV |
 | Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Dia, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
+| Dia, Thorium, Helium, Opera GX, Comet | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Opera GX, Comet | Only with **Choose Profile Folder…** in release builds | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
 | Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
@@ -161,7 +161,8 @@ opening their data, and lists each one it may not read yet with **Allow Access�
 opens the folder picker already showing the browser's data folder (for example
 `~/Library/Application Support/Google/Chrome`); choose **Allow** to let Vane read it. Vane
 accepts only that exact folder, never a wider one, and remembers the
-choice, so later imports from that browser don't ask again. Safari's data also needs Full
+choice, so later imports from that browser don't ask again. A browser Vane didn't find
+installed is under **Allow Another Browser…**. Safari's data also needs Full
 Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
 adds no duplicate visits or bookmarks. Existing Vane passwords are kept, unless you choose
@@ -238,7 +239,7 @@ A backup does **not** contain:
 
 - passwords and tokens from the Keychain
 - cookies, website sign-ins and website storage
-- downloaded files and caches
+- downloaded files, the download list, captures saved to Media, and caches
 - extension code and extension data
 
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
@@ -291,7 +292,7 @@ have a setting or a name for the same thing, iCloud's is used.
 
 - **Off until you choose them:** history, passwords, AI API keys and extension sync data.
 - **Always local:** private browsing, cookies and website sign-ins, website storage,
-  passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
+  ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
 - **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
   open tabs. Each profile from your Mac has its own sign-ins there, which don't sync.
@@ -332,13 +333,15 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | Predictive loading | Resting on a link, selecting a history or bookmark row in the command bar, or typing an address it completes opens a connection to that site, without a page address or cookies. Never from private windows. | On (off in 0.3.0 and earlier) |
 | Wi-Fi sign-in check | When a secure page fails to connect in a way a sign-in network can cause: an unencrypted request to `captive.apple.com`, without cookies or the page's address. Also in private windows | On |
 | Fraudulent website warning | WebKit's check, done by Apple's system service, which may contact a safe browsing provider. Also in private windows | On |
+| Speech recognition | Your speech, when a site you let use the microphone asks macOS to turn it into text; Apple does the work and may receive the audio. Also in private windows | Asks first |
 | [Handoff](BROWSING.md#continue-on-another-device) | The address of the page in front, to your own nearby devices, by macOS. Never from private windows or locked folders | macOS's own Handoff switch |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 
 **Performance data** stays on your Mac. **Settings → Advanced → Performance →
-Diagnostics** shows launch time, hangs and Space-switch times, plus Apple's crash and hang
-reports, kept in `performance.json` (up to 500 samples per measure). **Export…** writes an
+Diagnostics** shows launch time, hangs and Space-switch times, kept in `performance.json`
+(up to 500 samples per measure), plus Apple's metric and crash reports, kept in
+`MetricKit/` (the last 30 of each). **Export…** writes an
 anonymous file: timings, counts, the Vane version and day, and Apple reports with messages
 and file paths removed. **Include Mac details in exports** (off) adds the Mac model, macOS
 version, memory, core count and binary identifiers. **Clear** deletes it all.

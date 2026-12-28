@@ -158,11 +158,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // offering a item that quietly does nothing.
     for i in [inspector, console] {
         validated(i) { [weak i] in
-            // Developer Mode makes its own page inspectable whatever the setting says.
-            let allowed = Settings.inspectorEnabled || Windows.current?.active?.developer == true
+            // Developer Mode makes its own page inspectable whatever the setting says. The page the
+            // item acts on: a website pop-up's own, as ⌥⌘I does.
+            let tab = navigationTab(), allowed = Settings.inspectorEnabled || tab?.developer == true
             i?.toolTip = !allowed ? "Turn on “Allow Web Inspector” first"
                 : Inspector.available ? nil : "Unavailable on this macOS — use right-click → Inspect Element"
-            return allowed && Inspector.available
+            return allowed && Inspector.available && tab?.existingWeb != nil
         }
     }
 

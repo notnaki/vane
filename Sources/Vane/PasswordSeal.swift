@@ -82,11 +82,13 @@ package enum PasswordSeal {
     package nonisolated static let stampedKey = "passwordSealsStamped.v1"
     package static var enforced: Bool { UserDefaults.vane.bool(forKey: stampedKey) || keyExists() }
     package static func markStamped() { UserDefaults.vane.set(true, forKey: stampedKey) }
+    /// The key was made anew because macOS had replaced the keychain (`Passwords.stampSeals`).
+    package nonisolated static let replacedKey = "passwordSealsReplaced.v1"
 
     /// What a read path lets through: everything while trust on first use is still open,
     /// sealed items only once it closed.
     package struct Gate {
-        let key: SymmetricKey?
+        package let key: SymmetricKey?
         package func admits(_ item: [String: Any], password: String? = nil) -> Bool {
             guard let key else { return true }
             return PasswordSeal.verifies(item: item, password: password, key: key)
@@ -138,12 +140,23 @@ package enum PasswordSeal {
     /// Whether the key item is (or may be) in the keychain: an attribute-only lookup, so it
     /// never prompts. Anything but "not found" counts as present (fail closed); only a
     /// definite answer is remembered.
-    static func keyExists() -> Bool {
+    package static func keyExists() -> Bool {
         lock.withLock { () -> Bool in
             if found { return true }
             let status = probe()
             if status == errSecSuccess { found = true }
             return status != errSecItemNotFound
+        }
+    }
+
+    /// Forgets a key the keychain no longer has: macOS can replace the login keychain while Vane
+    /// runs, and what is sealed with a lost key can never be read back.
+    package static func recheck() {
+        lock.withLock {
+            guard probe() == errSecItemNotFound else { return }
+            if found { markStamped() }     // there was one, so seals stay enforced
+            cached = nil
+            found = false
         }
     }
 
@@ -175,8 +188,9 @@ package enum PasswordSeal {
     /// Residual: an item planted under this name *before* Vane stores its own key closes
     /// trust on first use without stamping, and is used if Vane can read it (the same trust
     /// on first use as the stamping). If the key goes missing after stamping, nothing
-    /// verifies while `stampedKey` is set: a new key is never minted then, since that would
-    /// reopen trust on first use for whoever deleted it.
+    /// verifies while `stampedKey` is set. A new key is minted then only where no saved login is
+    /// left either, as after macOS replaced the login keychain (`Passwords.stampSeals`): with
+    /// one there, it would reopen trust on first use for whoever deleted the old key.
     private static var base: [String: Any] { [kSecClass as String: kSecClassGenericPassword,
                                               kSecAttrService as String: "vane.password-seal",
                                               kSecAttrAccount as String: SecurityOptOut.account("key"),

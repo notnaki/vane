@@ -54,6 +54,7 @@ public enum Scriptlets {
 
     /// nil when the line is not a scriptlet filter at all.
     public nonisolated static func parse(_ line: String) -> Parsed? {
+        if let unlock = scrollUnlock(line) { return .rule(unlock) }
         guard line.utf8.contains(UInt8(ascii: "+")) else { return nil }     // most lines, without a text search
         let exception: Bool
         let marker: Range<String.Index>
@@ -94,6 +95,26 @@ public enum Scriptlets {
             return .unsupported("Generic or negated scriptlet exception")
         }
         return .rule(Rule(include: include, exclude: exclude, call: call, exception: exception))
+    }
+
+    /// `example.com##body:style(overflow: auto !important)`: how lists give a page its scrolling
+    /// back once they have hidden the notice that held it. Hiding the notice alone leaves the
+    /// page stuck, and WebKit's rules can only hide. nil for every other `:style()`.
+    private nonisolated static func scrollUnlock(_ line: String) -> Rule? {
+        guard line.utf8.last == UInt8(ascii: ")"), let style = line.range(of: ":style("),
+              let marker = line.range(of: "#@#") ?? line.range(of: "##"), marker.upperBound < style.lowerBound else { return nil }
+        let selector = String(line[marker.upperBound..<style.lowerBound])
+        let declarations = String(line[style.upperBound...].dropLast())
+        let exception = line[marker] == "#@#"
+        let hosts = line[..<marker.lowerBound].split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        // Plain keywords and lengths only: nothing that loads a file or ends the rule early.
+        guard declarations.contains("overflow"), !declarations.contains("hidden"),
+              declarations.wholeMatch(of: /[A-Za-z0-9 :;!.%-]+/) != nil,
+              !selector.contains("{"), !selector.contains("}"), (exception && hosts == [""]) || hosts.allSatisfy({ validHost($0) }) else { return nil }
+        // In a layer, `!important` also wins over the page's own `!important`.
+        return Rule(include: hosts, exclude: [], call: ["style", "@layer { \(selector) { \(declarations) } }"],
+                    exception: exception)
     }
 
     /// `set-constant` values the library knows, besides small integers.
@@ -460,6 +481,12 @@ public enum Scriptlets {
     };
 
     const S = {
+      // Only for `scrollUnlock`. An adopted sheet, since a site's policy can refuse a <style>.
+      'style'(css) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      },
       'set-constant'(chain, raw = '', ...rest) {
         const values = {
           undefined: undefined, false: false, true: true, null: null, '': '', emptyStr: '',

@@ -27,6 +27,21 @@ import XCTest
         XCTAssertNotNil(Downloads.refusal(status: 404))
     }
 
+    func testThePDFViewersSaveButtonKeepsTheDocument() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The name WebKit asks its delegate for: without it the button does nothing.
+        XCTAssertTrue(Tab.instancesRespond(to: NSSelectorFromString("_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:")))
+        let manager = Downloads(profileID: UUID(), directory: root, sandboxed: true)
+        manager.destinationDirectory = root
+        let pdf = Data("%PDF-1.7".utf8), web = WKWebView()
+        for _ in 0..<2 { DownloadsHooks.savePDF(manager, pdf, "statement.pdf", URL(string: "https://example.com/pdf?id=1"), web) }
+        XCTAssertEqual(manager.items.map(\.name), ["statement 2.pdf", "statement.pdf"])
+        XCTAssertTrue(manager.items.allSatisfy { $0.status == .done })
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("statement.pdf")), pdf)
+    }
+
     func testQuittingLeavesNoHalfFileOfAPrivateDownload() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -28,6 +28,12 @@ import VaneCore
         XCTAssertTrue(chunks.allSatisfy { $0.last?.isException == true })
     }
 
+    func testTheHidingLimitInUseIsUnderTheOneThatEndsTheApp() throws {
+        let rule = Blocker.convert("site.example##.ad").json.dropFirst().dropLast()
+        let json = "[" + repeatElement(String(rule), count: 65_535).joined(separator: ",") + "]"
+        XCTAssertGreaterThan(try Blocker.ruleChunks(json).count, 1)
+    }
+
     func testCachedPoliciesRestoreAllChunksAndAcceptLegacyIdentifiers() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

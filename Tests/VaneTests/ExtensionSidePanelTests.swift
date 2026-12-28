@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneExtensions
@@ -25,5 +26,56 @@ import XCTest
         for outside in ["https://example.com/panel.html", "//example.com/panel.html", "__vane_side_panel__?op=open", ""] {
             XCTAssertNil(ExtensionSidePanelAPI.page(outside, base: base), outside)
         }
+    }
+
+    /// A page of an extension's own with nothing but `ExtensionPageUI` behind it, as an options window has.
+    /// Not `own`: a website in its place.
+    private func optionsPage(own: Bool = true, openLink: @escaping (URL) -> Void = { _ in },
+                             saveFile: @escaping (WKDownload, WKWebView) -> Void = { _, _ in }) async throws -> (WKWebView, ExtensionPageUI) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("options-page-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest: [String: Any] = ["manifest_version": 3, "name": "Options", "version": "1.0"]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        if own { context.baseURL = URL(string: "webkit-extension://options.test/")! }
+        addTeardownBlock { @MainActor in withExtendedLifetime(context) {} }   // the page holds it weakly; its host keeps it
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        let ui = ExtensionPageUI(web: web, context: context, isEnabled: { true }, openLink: openLink, saveFile: saveFile)
+        web.uiDelegate = ui
+        web.navigationDelegate = ui
+        web.loadHTMLString("<title>Options</title>", baseURL: URL(string: "https://options.test/"))
+        while web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        return (web, ui)
+    }
+
+    func testANewWindowLinkInAnOptionsPageReachesTheBrowser() async throws {
+        var opened: [URL] = []
+        let (web, ui) = try await optionsPage(openLink: { opened.append($0) })
+        _ = try await web.evaluateJavaScript("window.open('https://example.test/help'); 1")
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.test/help"])
+        let (site, siteUI) = try await optionsPage(own: false, openLink: { opened.append($0) })
+        _ = try await site.evaluateJavaScript("window.open('https://example.test/other'); 1")
+        XCTAssertEqual(opened.count, 1, "a website in the window opens nothing")
+        withExtendedLifetime((ui, siteUI)) {}
+    }
+
+    func testAnExportedFileInAnOptionsPageIsSavedAndThePageStays() async throws {
+        let saved = expectation(description: "the file reaches the downloads")
+        let (web, ui) = try await optionsPage(saveFile: { download, _ in
+            download.cancel { _ in }
+            saved.fulfill()
+        })
+        _ = try await web.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.download = 'settings.json';
+            link.href = URL.createObjectURL(new Blob(['{}'], {type: 'application/json'}));
+            link.click(); 1
+            """)
+        await fulfillment(of: [saved], timeout: 15)
+        XCTAssertEqual(web.url?.host(), "options.test")
+        withExtendedLifetime(ui) {}
     }
 }

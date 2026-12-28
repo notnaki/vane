@@ -45,7 +45,7 @@ package struct BackupLibrary: @unchecked Sendable {
     static func isLocalPreference(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("icloud.") || key.hasPrefix("extensionFilterBridge.")
             || ["blockerLastGoodList", "blockerLastGoodSnapshot", "midiPortSecret", "firstLaunchWelcome", "lastLaunchedVersion",
-                PasswordSeal.stampedKey, WebApps.recordsKey].contains(key)
+                PasswordSeal.stampedKey, PasswordSeal.replacedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
@@ -74,6 +74,11 @@ package struct BackupLibrary: @unchecked Sendable {
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
+    /// What extensions hold themselves, their settings and user scripts: a restore ignores it, so a
+    /// backup leaves it out. The turned-off lists stay in: a restore joins them with this Mac's.
+    private static func isExtensionData(_ key: String) -> Bool {
+        isLocalExtensionState(key) && ![ExtensionHost.disabledKey, ExtensionHost.deniedSitesKey].contains { isProfileKey(key, base: $0) }
+    }
     /// Which sites and usernames have saved logins: passwords stay out of backups, so the
     /// list of them does too. And which sites sent HSTS, a list of sites visited. A restore
     /// keeps this Mac's.
@@ -83,7 +88,9 @@ package struct BackupLibrary: @unchecked Sendable {
     }
     func currentPreferences(includeLocal: Bool = false) throws -> Data {
         let all = defaults.persistentDomain(forName: domain) ?? [:]
-        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) }
+        let kept = includeLocal ? all : all.filter {
+            !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) && !Self.isExtensionData($0.key)
+        }
         return try PropertyListSerialization.data(fromPropertyList: kept, format: .binary, options: 0)
     }
     func applyPreferences(_ data: Data, includeLocal: Bool = false) throws {
@@ -320,7 +327,8 @@ package struct BackupLibrary: @unchecked Sendable {
         guard let preferences = try PropertyListSerialization.propertyList(from: archive.preferences, format: nil) as? [String: Any] else {
             throw BackupError.invalid("Invalid preferences.")
         }
-        guard !preferences.keys.contains(where: Self.isLocalPreference) else { throw BackupError.invalid("Local startup metadata cannot be restored.") }
+        // A key of `isLocalPreference` is no reason to refuse: a Vane that did not know it as one
+        // yet wrote it. `applyPreferences` leaves it out.
         _ = try aiConnections(preferences)
         let imported = preferences["blockerImportedLists"] as? [String] ?? []
         for name in imported {

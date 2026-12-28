@@ -187,6 +187,52 @@ import WebKit
         library.clearSyncedHistory()
     }
 
+    /// A device that takes a new identity gets its own published visits back as another device's.
+    func testAVisitThatComesBackUnderAnotherIdentityIsListedOnce() throws {
+        let browser = Browser()
+        let url = try XCTUnwrap(URL(string: "https://example.com/twice-\(UUID())"))
+        browser.open(url)
+        let tab = try XCTUnwrap(browser.selected)
+        tab.onChange()
+        let visit = try XCTUnwrap(browser.history.first { $0.url == url })
+        defer { browser.forget(visit); browser.close(tab) }
+        browser.syncedHistory = { [Visit(url: url, title: visit.title, at: visit.at.addingTimeInterval(1)),
+                                   Visit(url: url, title: "Elsewhere", at: visit.at.addingTimeInterval(-60))] }
+        XCTAssertEqual(browser.allHistory.filter { $0.url == url }.count, 2, "once, and the visit made elsewhere")
+    }
+
+    /// A page in a locked folder of one Space and pinned plainly in another: the plain pin's tab stays on screen.
+    func testAPlainPinsTabStaysWhenALockedFolderHasTheSamePage() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        defer { library.dropSynced(Set(ICloudCategory.allCases)) }
+        let profile = UUID(), plain = UUID(), locked = UUID(), folder = UUID(), enc = JSONEncoder()
+        let url = try XCTUnwrap(URL(string: "https://example.com/both"))
+        let name = try enc.encode("Space"), address = try enc.encode(url)
+        func record(_ category: ICloudCategory, _ id: UUID, in space: UUID?, _ fields: [String: Data]) -> ICloudItem {
+            ICloudItem(category: category, id: id.uuidString, profileID: profile, parentID: space?.uuidString, fields: fields)
+        }
+        let records: [ICloudItem] = [
+            record(.spaces, plain, in: nil, ["name": name]), record(.spaces, locked, in: nil, ["name": name]),
+            record(.sidebarFolders, folder, in: locked, ["section": try enc.encode(1), "requiresAuthentication": try enc.encode(true)]),
+            record(.pinnedTabs, UUID(), in: locked, ["url": address, "parentFolderID": try enc.encode(folder)]),
+            record(.pinnedTabs, UUID(), in: plain, ["url": address]),
+        ]
+        try await library.apply(records, deleted: [], enabled: library.categories)
+        let browser = Browser(), before = browser.spaceID
+        browser.lockedHomes = { library.lockedHomes }
+        browser.opensFreely = { url, space in library.opensFreely(url, space: space) }
+        for (space, stays) in [(plain, true), (locked, false)] {
+            browser.switchSpace(space)
+            browser.open(url, home: url)
+            let tab = try XCTUnwrap(browser.selected)
+            browser.lockFolders()
+            XCTAssertEqual(browser.selectedID == tab.id, stays)
+            XCTAssertEqual(browser.spaceTabs.contains { $0.id == tab.id }, stays)
+            browser.close(tab)
+        }
+        browser.switchSpace(before)
+    }
+
     /// The search sheet's Incognito switch, on and off again, leaves you on the page you had.
     func testTheIncognitoSwitchReturnsToYourPage() throws {
         let browser = Browser()
@@ -362,6 +408,23 @@ import WebKit
         XCTAssertFalse(Library(deviceID: "device").lost)
     }
 
+    /// Nor is one that went missing beside the sync journal: nobody deleted what was in it.
+    func testAMissingLibraryIsNotCaptured() async throws {
+        let file = Library.file, journal = ICloudJournal.file(in: Store.directory)
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        let saved = [file, journal].map { ($0, try? Data(contentsOf: $0)) }
+        defer {
+            UserDefaults.standard.removeObject(forKey: "libraryLost")
+            for (url, data) in saved { if let data { try? data.write(to: url) } else { try? FileManager.default.removeItem(at: url) } }
+        }
+        for (url, _) in saved { try? FileManager.default.removeItem(at: url) }
+        XCTAssertFalse(Library(deviceID: "device").lost, "a first launch")
+        try Data("{}".utf8).write(to: journal)
+        let library = Library(deviceID: "device")
+        do { _ = try await library.capture(library.categories); XCTFail("captured") } catch {}
+        XCTAssertNil(library.profileIDs)
+    }
+
     /// The copy kept of a library that couldn't be read holds visits and synced records too.
     func testClearingDropsTheUnreadableLibraryCopy() throws {
         let copy = Library.file.appendingPathExtension("unreadable-1")
@@ -448,6 +511,16 @@ import WebKit
         tab.unload()
         XCTAssertNil(tab.restoreState)
         XCTAssertEqual(tab.webView.url, url, "put away before it loaded, it loads its address again")
+    }
+
+    /// The version in the App Store also saved the back list of such a tab, with no page in it.
+    func testASavedBackListWithoutAPageLoadsTheAddress() throws {
+        let id = UUID(), url = URL(string: "https://127.0.0.1:1/")!
+        let empty = try XCTUnwrap(WKWebView().interactionState as? Data)
+        try FileManager.default.createDirectory(at: Tab.statesFolder, withIntermediateDirectories: true)
+        try empty.write(to: Tab.stateFile(id))
+        let tab = Tab(.init(id: id, spaceID: Local.space, url: url, title: "Local"))
+        XCTAssertEqual(tab.webView.url, url)
     }
 
     /// A page without a title goes by its host, not by the last page's title; a reload keeps its title.

@@ -4,8 +4,8 @@ extension TabShareScripts {
     static let mediaFile = #"""
     // MARK: Media files
     //
-    // An element playing a file is heard the way an MSE player is: Vane reads the file itself —
-    // ranges near the playhead — demuxes it, decodes it with WebCodecs and sends it in step
+    // An element playing a file is heard the way an MSE player is: Vane reads the file itself -
+    // ranges near the playhead - demuxes it, decodes it with WebCodecs and sends it in step
     // with the element, after its volume and mute. The element is never touched: its sound,
     // its sink, its volume and its autoplay state stay the page's. A file Vane cannot read (a
     // cross-origin one without CORS, a CSP that refuses the read) or does not know the shape of
@@ -146,8 +146,8 @@ extension TabShareScripts {
       return this.whole.subarray(a, b);
     };
 
-    // Every demuxer here: `track`, `locate(t)` → a byte offset to read from for time t,
-    // `reset(at, t)` before reading from there, `range(at)` → [from, to) to read next, and
+    // Every demuxer here: `track`, `locate(t)` -> a byte offset to read from for time t,
+    // `reset(at, t)` before reading from there, `range(at)` -> [from, to) to read next, and
     // `push(bytes, from, emit)` with what was read.
 
     // WAV: PCM, cut into 4096-sample frames, converted to floats as they are played.
@@ -590,7 +590,7 @@ extension TabShareScripts {
             const at = el.currentTime, run = covered(F.frames, at), target = Math.max(0, run < 0 ? at : run);
             if (run >= at + 3 || F.edge > at + 8) return;
             // Start over at or before the gap when the reading is past it (a seek back), or
-            // when it can skip ahead to the playhead (a seek on, or fallen behind) — not to
+            // when it can skip ahead to the playhead (a seek on, or fallen behind) - not to
             // read the same stretch again for a gap in the file itself.
             const jump = d.locate(target);
             if ((F.edge < 0 || F.edge > target + 0.5 || (run < 0 && jump > F.pos)) && !(jump === F.jump && target === F.target)) {

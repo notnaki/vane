@@ -153,7 +153,9 @@ import WebKit
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
         // A script's window is loaded by WebKit, or by the script.
-        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state } else if popup == nil { web.load(URLRequest(url: url)) }
+        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state }
+        // Also when that list has no page in it, as an earlier version saved for one that never opened.
+        if popup == nil, web.backForwardList.currentItem == nil { web.load(URLRequest(url: url)) }
         restoreState = nil
         view = web
         return web
@@ -646,11 +648,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         guard !synced.isEmpty else { return history }
         var merged: [Visit] = []
         merged.reserveCapacity(history.count + synced.count)
+        // What this device published before it took a new identity (`ICloudJournal.sharesDevice`) comes
+        // back as another's: listed once. As in `forget(published:)`, its time may be a moment later.
+        func add(_ visit: Visit) {
+            if let last = merged.last, last.at.timeIntervalSince(visit.at) < 15, last.url == visit.url { return }
+            merged.append(visit)
+        }
         var (i, j) = (0, 0)
         while i < history.count, j < synced.count {
-            if history[i].at >= synced[j].at { merged.append(history[i]); i += 1 } else { merged.append(synced[j]); j += 1 }
+            if history[i].at >= synced[j].at { add(history[i]); i += 1 } else { add(synced[j]); j += 1 }
         }
-        merged += history[i...]; merged += synced[j...]
+        for visit in history[i...] { add(visit) }
+        for visit in synced[j...] { add(visit) }
         return merged
     }
     /// One in-memory store shared by Incognito tabs (so a sign-in carries across them),
@@ -688,7 +697,12 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     private func isFromLockedFolder(_ tab: Tab) -> Bool { (tab.home ?? tab.folder).map(lockedHomes().contains) == true }
     /// Tabs opened from their pin since Vane last left the screen.
     private var opened: Set<UUID> = []
-    private func isBehindFolder(_ tab: Tab) -> Bool { !opened.contains(tab.id) && isFromLockedFolder(tab) }
+    /// Whether a favourite, or a pin outside a locked folder, opens this page in this Space: then it opens this very tab.
+    var opensFreely: (URL, UUID) -> Bool = { _, _ in false }
+    private func isBehindFolder(_ tab: Tab) -> Bool {
+        guard !opened.contains(tab.id), isFromLockedFolder(tab), let home = tab.home ?? tab.folder else { return false }
+        return !opensFreely(home, tab.spaceID)
+    }
     /// Vane comes back on screen: a locked folder's tabs are behind it again, live as they are, as its row locks.
     func lockFolders() {
         opened = []
@@ -1219,9 +1233,12 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     static var suggests: Bool { UserDefaults.standard.bool(forKey: "searchSuggestions") }
     nonisolated static func mayAsk(_ text: String) -> Bool {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let word = q.prefix { !$0.isWhitespace }
         guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~"),
-              // `name:something`, as on the Mac: the start of an address, not a phrase yet.
-              !q.prefix(while: { !$0.isWhitespace }).dropLast().contains(":"),
+              // `name:something`, as on the Mac: the start of an address, until a space makes it a
+              // phrase. A path has spaces too: `nas:/My Files`.
+              !word.dropLast().contains(":")
+                || (word.endIndex != q.endIndex && !q.contains("/") && !q.contains("\\")),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")

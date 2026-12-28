@@ -143,13 +143,14 @@ typealias Tab = vane.Tab
         WebMIDI.endDocument(tabID: tabID, navigationStarted: navigationStarted)
     }
 
-    /// A tab talking to hardware is busy, however long it has been in the background. The camera
-    /// and microphone too: a page that records plays nothing itself.
+    /// A tab talking to hardware is busy, however long it has been in the background, and one part-way
+    /// through saving a file. The camera and microphone too: a page that records plays nothing itself.
     static func inUse(tabID: UUID) -> Bool {
         if let web = SitePermissions.captureOwners[tabID]?.web,
            web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
         return WebSerial.hasOpenPort(tabID: tabID) || WebHID.hasOpenDevice(tabID: tabID)
             || WebUSB.hasOpenDevice(tabID: tabID) || WebBluetooth.hasConnection(tabID: tabID) || WebMIDI.isConnected(tabID: tabID)
+            || FileSystemAccess.isWriting(tabID: tabID)
     }
 
     /// The chooser open in this window, if any.

@@ -437,6 +437,8 @@ extension ArcImport {
         /// your cookies" are different answers, and the second one used to be reported as
         /// the first because the read was a `try?`.
         var unreadable = 0
+        /// Why the first of them would not.
+        var issue: (any Error)?
     }
 
     /// One vault with its sealed rows opened. What is left is ordinary strings, so every
@@ -557,14 +559,14 @@ extension ArcImport {
                     }
                     vault.logins = logins
                 }
-            } catch { vault.unreadable += 1 }
+            } catch { vault.unreadable += 1; vault.issue = vault.issue ?? error }
         }
         if ChromiumCookies.file(at: path) != nil {
             do {
                 let snapshot = try ChromiumCookies.read(at: path)
                 vault.cookieVersion = snapshot.version
                 vault.cookies = snapshot.rows
-            } catch { vault.unreadable += 1 }
+            } catch { vault.unreadable += 1; vault.issue = vault.issue ?? error }
         }
         return vault
     }
@@ -1025,6 +1027,13 @@ extension ArcImport {
         where gained.contains(profileID) && Spaces.emptyPlaceholder(in: profileID) == placeholder {
             Spaces.delete(placeholder, in: profileID)
         }
+        // Arc has one row of Spaces for all its profiles. With no saved order, Vane's shows them
+        // profile by profile.
+        let arrived = scan.sidebar.spaces.compactMap { spaceIDs[$0.id] }
+        let current = ProfileManager.shared.allSpaces
+        let order = current.map(\.id).filter { !arrived.contains($0) } + arrived
+        let owners = Set(current.filter { arrived.contains($0.id) }.map(\.profileID))
+        if !update, owners.count > 1, order != current.map(\.id) { ProfileManager.shared.saveSpaceOrder(order) }
         importRouting(scan.routing, unavailable: scan.routingUnavailable, spaceIDs: spaceIDs, counts: &counts)
         for (directory, urls) in scan.sidebar.favourites.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()

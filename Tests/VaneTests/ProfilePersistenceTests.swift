@@ -136,6 +136,73 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: file), damaged)
     }
 
+    /// The launch sweep removes the website data of profiles not in the list.
+    func testAnUnreadableProfileListRemovesNoWebsiteData() async throws {
+        try XCTSkipIf(Store.overrideDirectory != nil, "a data-dir instance never sweeps")
+        // The shared manager's own sweep, if this is the first use of it, is over before counting.
+        _ = ProfileManager.shared
+        await Task { @MainActor in }.value
+        let installed = ProfilesHooks.sweepOrphanedDataStores
+        defer { ProfilesHooks.sweepOrphanedDataStores = installed }
+        var kept: [[UUID]] = []
+        ProfilesHooks.sweepOrphanedDataStores = { kept.append($0) }
+        let damaged = try manager(), missing = try manager(), older = try manager()
+        try Data("damaged profile list".utf8).write(to: damaged.directory.appendingPathComponent("profiles.json"))
+        try FileManager.default.removeItem(at: missing.directory.appendingPathComponent("profiles.json"))
+        let work = older.create(name: "Work"), late = UUID()
+        for directory in [missing.directory, older.directory] {
+            try Data().write(to: ProfileManager.dbURL(for: late, in: directory))
+        }
+        _ = ProfileManager(directory: damaged.directory)
+        _ = ProfileManager(directory: missing.directory)
+        _ = ProfileManager(directory: older.directory)
+        for _ in 0..<1000 where kept.count < 2 { await Task.yield() }
+        XCTAssertEqual(kept, [[ProfileManager.defaultID, late], [ProfileManager.defaultID, work.id, late]], "nor one that still has files here")
+    }
+
+    func testAMissingListLosesNoProfileThatHasFilesHere() throws {
+        let manager = try manager(), work = manager.create(name: "Work")
+        let list = manager.directory.appendingPathComponent("profiles.json")
+        XCTAssertTrue(manager.saveSpaces([Space(name: "Mail", profileID: work.id)], for: work.id))
+        try FileManager.default.removeItem(at: list)
+        let reopened = ProfileManager(directory: manager.directory, sandboxed: true)
+        XCTAssertTrue(reopened.saveFailures.isEmpty)
+        XCTAssertEqual(reopened.lostProfiles, [work.id])
+        XCTAssertEqual(reopened.spaces(for: work.id).map(\.name), ["Mail"])
+        XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id], "nor at the launch after")
+
+        // The files the first Vane without profiles left are the default profile's.
+        let first = try self.manager()
+        try FileManager.default.removeItem(at: first.directory.appendingPathComponent("profiles.json"))
+        for name in ["vane.db", "session.json", "favicons", "easels-\(ProfileManager.defaultID.uuidString).json",
+                     "downloads-\(Profile.incognito.id.uuidString.lowercased()).json", "icloud-account-\(UUID().uuidString).json"] {
+            try Data().write(to: first.directory.appendingPathComponent(name))
+        }
+        XCTAssertTrue(ProfileManager(directory: first.directory, sandboxed: true).lostProfiles.isEmpty)
+    }
+
+    func testAnOlderProfileListMarksTheProfilesItLeavesOutAsLost() throws {
+        let manager = try manager()
+        let list = manager.directory.appendingPathComponent("profiles.json")
+        let older = try Data(contentsOf: list)
+        let work = manager.create(name: "Work"), deleted = manager.create(name: "Deleted")
+        for profile in [work, deleted] {
+            XCTAssertTrue(manager.saveSpaces([Space(name: "Mail", profileID: profile.id)], for: profile.id))
+        }
+        XCTAssertTrue(manager.delete(deleted.id))
+        XCTAssertTrue(manager.lostProfiles.isEmpty)
+        // Vane ended before the deletion had removed every file.
+        try Data("[]".utf8).write(to: ProfileManager.spacesURL(for: deleted.id, in: manager.directory))
+        let next = ProfileManager(directory: manager.directory, sandboxed: true)
+        XCTAssertTrue(next.lostProfiles.isEmpty)
+        next.rename(work.id, to: "Office")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ProfileManager.spacesURL(for: deleted.id, in: manager.directory).path),
+                       "the deletion is finished")
+        XCTAssertEqual(next.spaces(for: work.id).map(\.name), ["Mail"])
+        try older.write(to: list)
+        XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id])
+    }
+
     func testLaterSuccessfulEditClearsThePendingWarning() throws {
         let manager = try manager()
         let id = manager.active.id

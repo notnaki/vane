@@ -15,6 +15,7 @@ extension DownloadsHooks {
         pauseAll = { $0.pauseAllDownloads() }
         decideDestination = { $0.decideDestination(for: $1, response: $2, suggestedFilename: $3, completionHandler: $4) }
         didFinish = { $0.finishDownload($1) }
+        savePDF = { $0.savePDF($1, suggestedFilename: $2, source: $3, from: $4) }
         inspectDestination = { Downloads.inspectDestination($0) }
         backfillCachedRows = { Downloads.backfillCachedRows(for: $0, folder: $1, grant: $2) }
         backfillPersistedRows = { Downloads.backfillPersistedRows(for: $0, in: $1, folder: $2, grant: $3) }

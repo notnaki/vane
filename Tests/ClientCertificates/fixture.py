@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix="vane-client-certificates-") as director
 
     project = pathlib.Path(__file__).resolve().parents[2]
     probe = root / "probe"
-    subprocess.run(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6",
+    subprocess.run(["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-package-name", "vane",
                     str(project / "Sources/Vane/ClientCertificates.swift"),
                     str(project / "Tests/ClientCertificates/main.swift"), "-o", str(probe)], check=True)
 

@@ -884,14 +884,18 @@ package struct TitleReveal: Equatable, Sendable {
     /// tray's tie-break as well as an input to the idle clock, which is why nothing but a
     /// real visit ever writes it.
     package var lastActive = Date.now
-    /// When this tab last stopped making noise — written by `TabAudio`, read only by the
-    /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
-    /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
+    /// When this tab last stopped being used without being looked at: it played, had its own
+    /// small window open, was in full screen on another display, or an agent worked in it. A
+    /// tab that played for eight hours has not been idle for eight hours, and `Archive.idle`
+    /// starts its clock here, for the archive and for sleep.
     package var lastQuiet = Date.distantPast
+    /// The same for what played muted, which counts for the archive and not for sleep: clip after
+    /// clip would keep the tab awake.
+    package var lastMutedQuiet = Date.distantPast
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.
@@ -1259,7 +1263,13 @@ package struct TitleReveal: Equatable, Sendable {
                     if w.fullscreenState == .inFullscreen {
                         FullscreenNotice.show(pageURL: self.currentURL, over: w)
                     } else { FullscreenNotice.hide(over: w) }
-                    if w.fullscreenState == .notInFullscreen { SitePermissionPrompt.uncoveredAt = .now }
+                    if w.fullscreenState == .notInFullscreen {
+                        SitePermissionPrompt.uncoveredAt = .now
+                        self.lastQuiet = .now
+                        (w.superview as? WebHost)?.fullScreenEnded(w)
+                        // A call whose tab was left meanwhile has no window now. Once WebKit is done here.
+                        if !CallPopout.holds(w) { Task { @MainActor in CallPopout.presentationChanged(self) } }
+                    }
                 }
             },
             web.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] w, _ in
@@ -1794,6 +1804,8 @@ package struct TitleReveal: Equatable, Sendable {
         // scripts and their source alive after every close and every suspension.
         old.configuration.userContentController.removeAllScriptMessageHandlers()
         LiveFavicon.forget(self)
+        // Closed in full screen, WebKit would leave its picture of the page over the tabs here.
+        WebHost.fullScreenPicture(of: old)?.removeFromSuperview()
         if let host = old.superview as? WebHost { host.remove(old) }
         else { old.removeFromSuperview() }
         // Explicitly stop the WebKit page before dropping our final ownership edge.
@@ -2636,7 +2648,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// cut off midway) is still a visit: didFinish, where History and a pinned tab's saved
     /// record follow the page, never comes for it.
     private func recordStoppedVisit(in w: WKWebView) {
-        guard let url = w.url else { return }
+        // A link clicked before the page finished ends it too, and `w.url` is the link's by then.
+        guard let url = provisional ? committedURL : w.url else { return }
         navigationState.lastHistoryURL = displayingNavigationError ? nil : url
         if !displayingNavigationError, !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
         if stays { TabStore.savePins(owning: self) }
@@ -3333,6 +3346,13 @@ package struct TitleReveal: Equatable, Sendable {
         }
         TidyHooks.rememberDownload(download, w.title)
         Downloads.manager(for: profileID).attach(download, from: w)
+    }
+
+    /// The save button of WebKit's PDF viewer, which hands over the document and does nothing else.
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
+        guard w === existingWeb, !tornDown, !suspended else { return }
+        DownloadsHooks.savePDF(Downloads.manager(for: profileID), data, suggestedFilename, originatingURL, w)
     }
 
     /// A new tab whose first navigation became a download has no document to keep.
@@ -4057,13 +4077,15 @@ package struct Stash {
     /// that reaches in here. It goes out of the order, out of both folder shapes, and out of
     /// whatever split it was a pane of; a split down to one pane stops being a split, exactly
     /// as `dropPane` decides it on screen.
-    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out.
+    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out,
+    /// at the head of Today, in the strip as in the shape.
     @MainActor mutating func insert(_ tab: Tab, beside opener: Tab.ID) {
-        let at = TabStore.insertionIndexBeside(current: tabs.firstIndex { $0.id == opener }, kinds: tabs.map(\.kind))
-        tabs.insert(tab, at: min(at, tabs.count))
-        todayShape.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
+        todayShape.sync(tabs: (tabs + [tab]).filter { $0.kind == .today }.map(\.id.uuidString))
         let loose = todayShape.entries.contains { $0.tab == opener.uuidString && $0.parent == nil }
         todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
+        let beside = loose ? tabs.firstIndex(where: { $0.id == opener }) : nil
+        let head = tabs.firstIndex { $0.kind == .today } ?? tabs.count
+        tabs.insert(tab, at: beside.map { $0 + 1 } ?? head)
     }
 
     /// A tab moved here from another Space, at the end of its section.

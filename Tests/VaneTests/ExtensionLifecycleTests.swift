@@ -235,14 +235,14 @@ import XCTest
             modifierFlags: [.command, .shift], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "Y", charactersIgnoringModifiers: "Y", isARepeat: false, keyCode: 16))
         XCTAssertTrue(ExtensionCommands.handle(event), "A registered extension shortcut must execute")
-        try await Task.sleep(for: .milliseconds(100))
+        try await compatibilityWait { try await web.evaluateJavaScript("window.commands.length") as? Int == 1 }
         let received = try await web.evaluateJavaScript("window.commands") as? [String]
         XCTAssertEqual(received, ["fixture"])
         let editor = NSTextView(frame: .zero)
         window.contentView?.addSubview(editor)
         window.makeFirstResponder(editor)
         XCTAssertTrue(ExtensionCommands.handle(event), "Modified extension commands must work in native login fields")
-        try await Task.sleep(for: .milliseconds(100))
+        try await compatibilityWait { try await web.evaluateJavaScript("window.commands.length") as? Int == 2 }
         let editorReceived = try await web.evaluateJavaScript("window.commands") as? [String]
         XCTAssertEqual(editorReceived, ["fixture", "fixture"])
         window.makeFirstResponder(window.contentView)
@@ -286,7 +286,7 @@ import XCTest
             windowNumber: window.windowNumber, context: nil, characters: "K", charactersIgnoringModifiers: "K", isARepeat: false, keyCode: 40))
         XCTAssertNotNil(context.command(for: event), "The public WebKit matcher accepts this shortcut")
         XCTAssertTrue(ExtensionCommands.handle(event))
-        try await Task.sleep(for: .milliseconds(100))
+        try await compatibilityWait { try await web.evaluateJavaScript("window.commands.length") as? Int == 1 }
         let received = try await web.evaluateJavaScript("window.commands") as? [String]
         XCTAssertEqual(received, ["fixture"])
         let field = NSTextView(frame: .zero)

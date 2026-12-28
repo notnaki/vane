@@ -295,7 +295,7 @@ struct USBTransfer: Equatable, Sendable {
 /// What one open device has in flight, in calls and in buffered bytes. A page that outruns
 /// a stalled device is refused rather than queueing without bound.
 struct USBBudget: Equatable, Sendable {
-    static let maxPending = 16
+    static let maxPending = 64
     static let maxBytes = 16 << 20
     private(set) var pending = 0
     private(set) var bytes = 0
@@ -315,6 +315,8 @@ struct USBBudget: Equatable, Sendable {
 
 /// One open device, as WebUSB.swift uses it. The fixtures have one of their own. Every
 /// call has been checked against the device's descriptors and claims before it gets here.
+/// Transfers are handed over on the main actor, where the page's calls arrive in order: a hop
+/// off it first would let one of a run the page did not wait for overtake another.
 protocol USBTransport: AnyObject, Sendable {
     /// The configuration the device reported when it was opened, or nil while unconfigured.
     var configuration: UInt8? { get }
@@ -323,9 +325,9 @@ protocol USBTransport: AnyObject, Sendable {
     func release(_ interface: UInt8) async -> Bool
     func selectAlternate(_ interface: UInt8, setting: UInt8) async -> Bool
     /// IN when `data` is nil (reading up to `length` bytes), OUT otherwise.
-    func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer
+    @MainActor func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer
     /// `endpoint` is the address, direction bit included.
-    func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer
+    @MainActor func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer
     func clearHalt(endpoint: UInt8) async -> Bool
     func reset() async -> Bool
     func close()
@@ -363,9 +365,12 @@ private enum USBLib {
     }
 }
 
-/// One device a page opened, through IOUSBLib. Each blocking call runs on a queue of its
-/// own so a `transferIn` waiting for data does not hold up a `transferOut` (WebUSB transfers
-/// have no timeout). Closing aborts what is waiting and lets go once the last call returns.
+/// One device a page opened, through IOUSBLib. Each endpoint has a queue of its own, so a
+/// `transferIn` waiting for data does not hold up a `transferOut` (WebUSB transfers have no
+/// timeout) and what goes to one endpoint keeps its order. Closing aborts what is waiting and
+/// lets go once the last call returns.
+// ponytail: one transfer at a time per endpoint; `ReadPipeAsync` keeps several with macOS, should
+// a page that streams (a radio) lose data between two.
 final class USBConnection: USBTransport, @unchecked Sendable {
     let configuration: UInt8?
 
@@ -382,6 +387,14 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         var budget = USBBudget()
         /// Claimed interfaces, and their pipes by endpoint address.
         var interfaces: [UInt8: (interface: USBLib.Interface, pipes: [UInt8: UInt8])] = [:]
+        /// By endpoint address; 0 is the control endpoint.
+        var queues: [UInt8: DispatchQueue] = [:]
+
+        func abort() {
+            for claimed in interfaces.values {
+                for pipe in claimed.pipes.values { _ = claimed.interface.pointee!.pointee.AbortPipe(claimed.interface, pipe) }
+            }
+        }
     }
 
     /// The configuration descriptors and the active configuration, from the copy macOS
@@ -444,19 +457,24 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         return body(&state)
     }
 
-    /// One blocking call, off the main thread, and none once closed. `bytes` is what it buffers.
-    private func run<T: Sendable>(_ refused: T, bytes: Int = 0, _ call: @escaping @Sendable () -> T) async -> T {
+    /// One blocking call, off the main thread, and none once closed. `bytes` is what it buffers,
+    /// `endpoint` the one whose earlier calls it waits for.
+    @MainActor private func run<T: Sendable>(_ refused: T, bytes: Int = 0, endpoint: UInt8? = nil,
+                                             _ call: @escaping @Sendable () -> T) async -> T {
         // Entered under the lock, so `close()` can't see an empty group and free the device
         // between this check and the call.
-        let admitted = locked { state -> Bool in
-            guard !state.closed, state.budget.admit(bytes) else { return false }
+        let admitted = locked { state -> DispatchQueue? in
+            guard !state.closed, state.budget.admit(bytes) else { return nil }
             group.enter()
-            return true
+            guard let endpoint else { return DispatchQueue.global(qos: .userInitiated) }
+            let own = state.queues[endpoint] ?? DispatchQueue(label: "vane.usb.endpoint", qos: .userInitiated)
+            state.queues[endpoint] = own
+            return own
         }
-        guard admitted else { return refused }
+        guard let queue = admitted else { return refused }
         return await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .userInitiated).async { [self] in
-                let result = call()
+            queue.async { [self] in
+                let result = locked { $0.closed } ? refused : call()
                 locked { $0.budget.done(bytes) }
                 group.leave()
                 done.resume(returning: result)
@@ -531,6 +549,8 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         await run(false) { [self] in
             guard let claimed = locked({ $0.interfaces.removeValue(forKey: number) }) else { return false }
             let table = claimed.interface.pointee!.pointee
+            // A read waiting there would keep its endpoint's queue for good.
+            for pipe in claimed.pipes.values { _ = table.AbortPipe(claimed.interface, pipe) }
             _ = table.USBInterfaceClose(claimed.interface)
             _ = table.Release(claimed.interface)
             return true
@@ -565,8 +585,8 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         }
     }
 
-    func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer {
-        await run(.failed, bytes: data?.count ?? length) { [self] in
+    @MainActor func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer {
+        await run(.failed, bytes: data?.count ?? length, endpoint: 0) { [self] in
             let count = data?.count ?? length
             let buffer = UnsafeMutableRawPointer.allocate(byteCount: max(count, 1), alignment: 1)
             defer { buffer.deallocate() }
@@ -581,8 +601,8 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         }
     }
 
-    func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
-        await run(.failed, bytes: data?.count ?? length) { [self] in
+    @MainActor func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
+        await run(.failed, bytes: data?.count ?? length, endpoint: endpoint) { [self] in
             guard let (interface, pipe) = retained(endpoint: endpoint) else { return .failed }
             let table = interface.pointee!.pointee
             defer { _ = table.Release(interface) }
@@ -601,7 +621,8 @@ final class USBConnection: USBTransport, @unchecked Sendable {
     }
 
     func clearHalt(endpoint: UInt8) async -> Bool {
-        await run(false) { [self] in
+        // A control request, and never behind what is stuck on the endpoint.
+        await run(false, endpoint: 0) { [self] in
             guard let (interface, pipe) = retained(endpoint: endpoint) else { return false }
             defer { _ = interface.pointee!.pointee.Release(interface) }
             return interface.pointee!.pointee.ClearPipeStallBothEnds(interface, pipe) == kIOReturnSuccess
@@ -619,13 +640,13 @@ final class USBConnection: USBTransport, @unchecked Sendable {
         let closing = locked { state -> Bool in
             guard !state.closed else { return false }
             state.closed = true
-            for claimed in state.interfaces.values {
-                for pipe in claimed.pipes.values { _ = claimed.interface.pointee!.pointee.AbortPipe(claimed.interface, pipe) }
-            }
+            state.abort()
             return true
         }
         guard closing else { return }
-        group.notify(queue: .global()) { [self] in
+        DispatchQueue.global().async { [self] in
+            // A read that was only starting then began after the abort, and nothing else ends it.
+            while group.wait(timeout: .now() + 0.5) == .timedOut { locked { $0.abort() } }
             let left = locked { state in
                 defer { state.interfaces = [:] }
                 return Array(state.interfaces.values)

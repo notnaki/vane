@@ -23,7 +23,7 @@ import VaneCore
                                                ("@@/unrelated$script", false, [false, false]),
                                                ("@@||127.0.0.1^$generichide", false, [false, true]),
                                                ("@@||127.0.0.1^$document", false, [true, true]),
-                                               ("@@/ad.js$script\n/ad.js$script,important", false, [false, false]),
+                                               ("@@/ad.js$script\n/ad.js$script,important", false, [true, false]),
                                                ("", true, [true, true])] {
             let conversion = Blocker.convertSources(["/ad.js$script\n##.ad\n||unused.invalid^\n||another.invalid^", override],
                                                     excludingHosts: excepted ? ["127.0.0.1"] : [])
@@ -45,7 +45,9 @@ import VaneCore
             XCTAssertTrue(navigation.finished)
             let result = try await web.evaluateJavaScript("[window.adLoaded === true, getComputedStyle(document.querySelector('.ad')).display !== 'none']") as? [Bool]
             XCTAssertEqual(result, expected, "override \(override), site exception \(excepted)")
-            for list in lists { try await store.removeContentRuleList(forIdentifier: list.identifier) }
+            // Two parts with the same rules are one list, removed once.
+            let identifiers: Set<String> = Set(lists.map { $0.identifier! })
+            for id in identifiers { try await store.removeContentRuleList(forIdentifier: id) }
         }
     }
 

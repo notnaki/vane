@@ -1432,6 +1432,17 @@ import VaneCore
         let delegate = pageUI[key] ?? ExtensionPageUI(web: web, context: context, isEnabled: { [weak self, weak context] in
             guard let self, let context else { return false }
             return !self.invalidated && context.isLoaded && self.installed.contains { $0 === context }
+        }, openLink: { [weak self, weak context] url in
+            guard let self, let context else { return }
+            let own = Self.ownsPage(url, context: context)
+            guard own || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+            let store = Windows.current(in: self.profileID)
+                ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == self.profileID })
+            store.newBlankTab(loading: url, extensionContext: own ? context : nil)
+            store.window?.makeKeyAndOrderFront(nil)
+        }, saveFile: { [weak self] download, web in
+            guard let self, !self.invalidated else { download.cancel { _ in }; return }
+            Downloads.manager(for: self.profileID).attach(download, from: web)
         }, didClose: { [weak self] closed in
             guard let self, self.pageUI[key] === closed else { return }
             self.pageUI.removeValue(forKey: key)

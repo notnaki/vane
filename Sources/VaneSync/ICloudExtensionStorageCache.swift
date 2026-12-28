@@ -109,6 +109,7 @@ actor ICloudExtensionStorageCache {
         let regular = profiles.subtracting([Profile.incognito.id])
         let removedProfiles = next.profiles.subtracting(regular)
         next.retiredProfiles.formUnion(removedProfiles)
+        next.retiredProfiles.subtract(regular)     // back on the list: it was lost here, not deleted
         next.entries = next.entries.filter { !next.retiredProfiles.contains($0.value.namespace.profileID) }
         next.profiles.formUnion(regular)
         var installations: [String: ICloudExtensionInstallation] = [:]

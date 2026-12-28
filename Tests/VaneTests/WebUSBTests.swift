@@ -65,11 +65,11 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
     func claim(_ interface: UInt8) async -> Bool { await pause(); state.withLock { $0.claims += 1 }; return record(.claim(interface)) }
     func release(_ interface: UInt8) async -> Bool { state.withLock { $0.releases += 1 }; return record(.release(interface)) }
     func selectAlternate(_ interface: UInt8, setting: UInt8) async -> Bool { record(.alternate(interface, setting)) }
-    func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer {
+    @MainActor func control(_ setup: USBSetup, data: Data?, length: Int) async -> USBTransfer {
         guard record(.control(setup, data.map(Array.init), length)) else { return .failed }
         return data.map { USBTransfer(status: .ok, written: $0.count) } ?? USBTransfer(status: .ok, data: Data([9, 8, 7, 6, 5].prefix(length)))
     }
-    func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
+    @MainActor func transfer(endpoint: UInt8, data: Data?, length: Int) async -> USBTransfer {
         guard record(.transfer(endpoint, data.map(Array.init), length)) else { return .failed }
         // As USBConnection does: no claimed interface, no pipe to transfer on. And as IOUSBLib
         // does: releasing an interface or closing aborts what is waiting on it. One lock, so a
@@ -302,6 +302,22 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
             return await read;
             """)
         XCTAssertEqual(result, "AbortError")
+    }
+
+    /// A page that writes firmware in pieces does not wait for each one.
+    func testTransfersThePageDidNotWaitForArriveInOrder() async throws {
+        let tab = try await load("/usb")
+        let result = try await js(tab, connect + """
+            const wrote = await Promise.all(Array.from({ length: 40 }, (_, i) => device.transferOut(4, new Uint8Array(8).fill(i))));
+            return [...new Set(wrote.map(result => result.status))].join(' ');
+            """)
+        XCTAssertEqual(result, "ok")
+        let sent: [UInt8] = try XCTUnwrap(transports.first).calls.compactMap { call -> UInt8? in
+            if case .transfer(4, let data, _) = call { return data?.first }
+            return nil
+        }
+        XCTAssertEqual(sent, Array(0..<40))
+        XCTAssertGreaterThanOrEqual(USBBudget.maxPending, sent.count)
     }
 
     func testAResetKeepsClaimsAndAlternates() async throws {

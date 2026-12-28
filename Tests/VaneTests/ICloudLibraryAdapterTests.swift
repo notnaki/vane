@@ -101,6 +101,26 @@ import VaneCore
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    /// A profile lost with its list comes back, also while another Mac has a tab open in it.
+    func testAnotherMacsOpenTabDoesNotKeepALostProfileAway() async throws {
+        let (dir, _, manager, other) = try fixture("other")
+        let work = manager.create(name: "Work"), enabled: Set<ICloudCategory> = [.profiles, .openTabs]
+        let bytes = try XCTUnwrap(Session.encode([[.init(id: UUID().uuidString, url: "https://remote.example", title: "Remote")]]))
+        try bytes.write(to: ProfileManager.sessionURL(for: work.id, in: dir))
+        let items = try await other.capture(enabled)
+        let (localDir, defaults, _, local) = try fixture("local")
+        try await local.apply(items, deleted: [], enabled: enabled)
+        // The next launch, with a list made again.
+        let (_, _, remade, _) = try fixture()
+        let next = ICloudLibraryAdapter(directory: localDir, defaults: defaults, deviceID: "local", profiles: remade)
+        let captured = try await next.capture(enabled)
+        XCTAssertTrue(captured.contains { $0.category == .openTabs && $0.profileID == work.id })
+        try await ICloudApplyContext.$baseline.withValue(Dictionary(uniqueKeysWithValues: captured.map { ($0.key, $0) })) {
+            try await next.apply(items, deleted: [], enabled: enabled)
+        }
+        XCTAssertEqual(remade.profiles.first { $0.id == work.id }?.name, "Work")
+    }
+
     func testFavouriteSharedAcrossWindowsIsOneOpenTabRecord() async throws {
         let (dir, _, manager, adapter) = try fixture()
         let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)
@@ -551,6 +571,25 @@ import VaneCore
             XCTAssertEqual(readback.filter { $0.category == .pinnedTabs || $0.category == .sidebarFolders }.map(\.id),
                            captured.filter { $0.category == .pinnedTabs || $0.category == .sidebarFolders }.map(\.id))
         }
+    }
+
+    /// Every sync applies every deletion, the one this Mac made by unpinning included.
+    func testAnUnpinnedTabStaysInItsTodayFolder() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let url = URL(string: "https://unpinned.example")!, folder = Folder(name: "Moved to Today")
+        let page = SpaceLayout.Page(id: UUID(), url: url, kind: .today, title: "Page", home: nil)
+        var space = manager.createSpace(name: "Unpinned", in: pid)
+        space.tabURLs = [url]
+        space.layout = SpaceLayout(tabs: [page], pins: Pins(), today: Pins(entries: [
+            .init(row: .folder(folder), parent: nil), .init(row: .tab(page.id.uuidString), parent: folder.id)]), splits: [])
+        XCTAssertTrue(manager.updateSpace(space))
+        let pin = ICloudItem(category: .pinnedTabs, id: page.id.uuidString, profileID: pid, parentID: space.id.uuidString,
+                             fields: ["url": try JSONEncoder().encode(url), "title": try JSONEncoder().encode("Page")])
+        try await adapter.apply([], deleted: [pin], enabled: [.pinnedTabs, .sidebarFolders])
+        let saved = try XCTUnwrap(manager.spaces(for: pid).first { $0.id == space.id }?.layout)
+        XCTAssertEqual(saved.tabs.map(\.id), [page.id])
+        XCTAssertEqual(saved.today.tabs(in: folder.id), [page.id.uuidString])
     }
 
     func testKnownBaselineEntitiesDeletedLocallyAreNotRecreatedByStaleApply() async throws {

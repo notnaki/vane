@@ -77,6 +77,16 @@ import VaneCore
         XCTAssertEqual(target.defaults.dictionary(forKey: lastUsed) as? [String: Double], ["local.example\nbob": 2.0])
         XCTAssertNil(target.defaults.object(forKey: neverSaved))
     }
+    func testBackupsLeaveOutWhatExtensionsHoldButKeepTheTurnedOffLists() throws {
+        let source = try fixture(), id = UUID()
+        let left = [ExtensionUserScriptsAPI.storeKey, "extensionSettings"].map { ProfileManager.defaultsKey($0, id) }
+        let kept = [ExtensionHost.disabledKey, ExtensionHost.deniedSitesKey].map { ProfileManager.defaultsKey($0, id) }
+        for key in left + kept { source.defaults.set(["a"], forKey: key) }
+        let exported = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: source.library.currentPreferences(), format: nil) as? [String: Any])
+        XCTAssertEqual(left.filter { exported[$0] != nil }, [])
+        XCTAssertEqual(kept.filter { exported[$0] == nil }, [])
+    }
     func testRestoreInvalidatesOldFallbacksAndInterruptedRestoreRollsThemBack() throws {
         for interrupted in [false, true] {
             let source = try fixture(), target = try fixture()
@@ -149,6 +159,25 @@ import VaneCore
         XCTAssertEqual(raw.hidden, [picked])
         XCTAssertTrue(raw.cssEnabled, "A Boost without custom CSS keeps its switch on.")
         XCTAssertFalse(SiteBoostStore(defaults: target.defaults).get(origin: origin, profile: profileID).style.contains("color:red"))
+    }
+
+    /// v0.3.1, opened again after a newer Vane, copies settings it does not know into its backups.
+    func testABackupWithAnotherVersionsLocalSettingsRestoresWithoutThem() throws {
+        let source = try fixture(), target = try fixture()
+        _ = source.seed()
+        source.defaults.set("new", forKey: "homepage")
+        let own = try source.library.capture(reason: .manual)
+        var preferences = try XCTUnwrap(PropertyListSerialization.propertyList(from: own.preferences, format: nil) as? [String: Any])
+        preferences[WebApps.recordsKey] = ["another": ["name": "Mac"]]
+        preferences["midiPortSecret"] = Data([1])
+        let archive = BackupArchive(preferences: try PropertyListSerialization.data(fromPropertyList: preferences, format: .binary, options: 0),
+                                    files: own.files)
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(archive)
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+        XCTAssertEqual(target.defaults.string(forKey: "homepage"), "new")
+        XCTAssertNil(target.defaults.object(forKey: WebApps.recordsKey))
+        XCTAssertNil(target.defaults.object(forKey: "midiPortSecret"))
     }
 
     func testRestoreDiscardsRememberedSecurityDecisionsAcrossProfiles() throws {

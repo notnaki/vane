@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Security
 import XCTest
 @testable import vane
 
@@ -47,6 +48,18 @@ import XCTest
         }
         _ = resourceBaseline
         _ = approvedPasswordFills
+    }
+
+    /// Skips when this machine's keychain takes no items. Asked without Vane's own save, so a
+    /// save that broke fails its tests instead of skipping them.
+    static func requireKeychain() throws {
+        let probe: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "vane-test-probe-\(UUID())"]
+        var item = probe
+        item[kSecValueData as String] = Data("probe".utf8)
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw XCTSkip("Isolated Keychain unavailable: \(status)") }
+        SecItemDelete(probe as CFDictionary)
     }
 
     /// Fixtures that fill a saved password have nobody to answer a system prompt. Cases

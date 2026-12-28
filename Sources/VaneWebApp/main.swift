@@ -14,6 +14,8 @@ import WebKit
     let scope: URL
     var window: NSWindow!
     var web: WKWebView!
+    /// What the user called it; the process is named after the host.
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
     /// Popups the page opened (sign-in windows). They go wherever they are sent.
     var popups: [NSWindow: WKWebView] = [:]
     /// Until launch finishes: a url to open instead of the start page, and the login Vane
@@ -44,6 +46,10 @@ import WebKit
     var downloadsWaiting: [DownloadSite: [Once]] = [:]
     /// Whether each web view's page asked for its latest main-frame load itself (see `isOwn`).
     var loadIsOwn: [ObjectIdentifier: Bool] = [:]
+    /// A link for a new window, loading in the main one because it is the app's own address.
+    /// Many sites send their outgoing links through one (youtube.com/redirect): should it end
+    /// at another site, it is the browser's after all.
+    var ownLink: URL?
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -74,7 +80,7 @@ import WebKit
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
+        window.title = Self.name
         window.isReleasedWhenClosed = false
         window.contentView = web
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -110,7 +116,7 @@ import WebKit
 
     /// The main window's subtitle is the page title in scope and the host outside it; a
     /// popup's title is always its host, since popups may go anywhere. Full screen would
-    /// hide that name, so only an in-scope page in the main window may take it.
+    /// hide that name, so only an in-scope page may take it.
     func watch(_ w: WKWebView) {
         watches.append(w.observe(\.url) { [weak self] w, _ in
             MainActor.assumeIsolated {
@@ -141,7 +147,7 @@ import WebKit
     /// screen, as in browsers, and `noticeFullscreen` says so.
     func limitFullscreen(_ w: WKWebView) {
         guard w.fullscreenState == .enteringFullscreen || w.fullscreenState == .inFullscreen,
-              w !== web || WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) != nil else { return }
+              WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) != nil else { return }
         w.closeAllMediaPresentations {}
     }
 
@@ -256,8 +262,13 @@ import WebKit
 
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
-        if closing === window { closed = true; touched = false; web.pauseAllMediaPlayback(completionHandler: nil) }
-        else if let child = popups.removeValue(forKey: closing) {
+        if closing === window {
+            closed = true
+            touched = false
+            // A call would go on with nobody there to see it. The Dock opens the start page anyway.
+            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { web.loadHTMLString("", baseURL: nil) }
+            else { web.pauseAllMediaPlayback(completionHandler: nil) }
+        } else if let child = popups.removeValue(forKey: closing) {
             shown[ObjectIdentifier(child)] = nil
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
@@ -391,14 +402,25 @@ import WebKit
             gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host) { decisionHandler($0 ? .download : .cancel) }
             return
         }
-        if action.targetFrame?.isMainFrame == true { loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w) }
+        let redirected = says("_isRedirect", action)
+        if action.targetFrame?.isMainFrame == true {
+            loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w)
+            // Some other load, or one on its way to where the site signs in.
+            if w === web, let link = ownLink {
+                if redirected { ownLink = WebAppRules.ownLink(link, sentTo: url, scope: scope) }
+                else if url != link || [.reload, .backForward].contains(action.navigationType) { ownLink = nil }
+            }
+            if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope),
+               isClicked(action, in: w) { ownLink = url }
+        }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
               ["http", "https"].contains(scheme), !WebAppRules.inScope(url, scope: scope)
         else { decisionHandler(.allow); return }
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
-        // bounce): let it through; only a user's link click leaves the app.
-        if action.navigationType == .linkActivated, isClicked(action, in: w),
+        // bounce): let it through; only a user's link click leaves the app. A redirect of
+        // that click is a link too, to WebKit.
+        if action.navigationType == .linkActivated, !redirected, isClicked(action, in: w),
            !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
             spentInput = lastInput
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
@@ -407,7 +429,18 @@ import WebKit
 
     func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else { decisionHandler(.allow); return }
+        guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else {
+            // Only now: until it answers, it may be a file, which the app saves itself.
+            if w === web, response.isForMainFrame, ownLink != nil, let url = response.response.url,
+               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+               !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
+                ownLink = nil
+                spentInput = lastInput
+                decisionHandler(.cancel)
+                NSWorkspace.shared.open(url)
+            } else { decisionHandler(.allow) }
+            return
+        }
         let host = WebAppRules.hostLabel(response.isForMainFrame ? w.url : response.response.url)
         // From the page's own site in a hidden frame: the usual way for a page to save a file.
         let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
@@ -422,15 +455,16 @@ import WebKit
         guard let url = action.request.url, let scheme = url.scheme?.lowercased(),
               !["http", "https", "about", "blob", "data", "javascript"].contains(scheme) else { return false }
         if !url.isFileURL, action.sourceFrame.isMainFrame,
-           action.navigationType == .linkActivated || isUserInitiated(action) { askToOpen(url, from: w) }
+           action.navigationType == .linkActivated || says("_isUserInitiated", action) { askToOpen(url, from: w) }
         return true
     }
 
-    /// WebKit's own word that a click or key is behind this, also when the page's script did
-    /// the rest (a button that sets `location`). As in Vane's tabs (Popup.userInitiated).
-    func isUserInitiated(_ action: NSObject) -> Bool {
+    /// WebKit's own word on a navigation: that a click or key is behind it, also when the page's
+    /// script did the rest (`_isUserInitiated`: a button that sets `location`; as in Vane's tabs,
+    /// Popup.userInitiated), or that a server sent it on (`_isRedirect`).
+    func says(_ name: String, _ action: NSObject) -> Bool {
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        let selector = NSSelectorFromString("_isUserInitiated")
+        let selector = NSSelectorFromString(name)
         guard action.responds(to: selector), let getter = action.method(for: selector) else { return false }
         return unsafeBitCast(getter, to: Getter.self)(action, selector)
     }
@@ -440,7 +474,7 @@ import WebKit
     func isClicked(_ action: WKNavigationAction, in w: WKWebView) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         if now - menuOpensAt < 5 { menuOpensAt = -5; return true }
-        return isUserInitiated(action) || isOwn(action.sourceFrame, in: w) && lastInput != spentInput
+        return says("_isUserInitiated", action) || isOwn(action.sourceFrame, in: w) && lastInput != spentInput
             && lastInputWindow != nil && lastInputWindow === w.window && now - lastInput < 5
     }
 
@@ -516,7 +550,7 @@ import WebKit
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput; menuOpensAt = -5 }
-        if w === web { touched = false }
+        if w === web { touched = false; ownLink = nil }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
         show(w.url, in: w)
@@ -552,7 +586,7 @@ import WebKit
     /// first opens, and Finder shows where it came from.
     static func quarantine(_ file: URL, source: URL?, page: URL?) {
         var properties: [String: Any] = [
-            kLSQuarantineAgentNameKey as String: ProcessInfo.processInfo.processName,
+            kLSQuarantineAgentNameKey as String: name,
             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
         ]
         if let id = Bundle.main.bundleIdentifier { properties[kLSQuarantineAgentBundleIdentifierKey as String] = id }
@@ -565,22 +599,49 @@ import WebKit
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let name = FileName.safe((suggestedFilename as NSString).lastPathComponent)
-        let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
-        var target = folder.appendingPathComponent(stem + ext), n = 2
-        while FileManager.default.fileExists(atPath: target.path) || downloads.values.contains(target) {
-            target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
+        let target = destination(for: suggestedFilename)
+        // The site's error page, not the file. As in Vane's tabs (Downloads.refusal).
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            // After WebKit has its answer: the alert may hold this app up.
+            Task { @MainActor in couldNotDownload(target, "The site could not send this file (error \(status)).") }
+            return nil
         }
         downloads[ObjectIdentifier(download)] = target
         return target
     }
 
-    /// The Dock's Downloads stack bounces.
+    /// A free name in the Downloads folder.
+    func destination(for suggested: String) -> URL {
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let name = FileName.safe((suggested as NSString).lastPathComponent)
+        let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
+        var target = folder.appendingPathComponent(stem + ext), n = 2
+        while FileManager.default.fileExists(atPath: target.path) || downloads.values.contains(target) {
+            target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
+        }
+        return target
+    }
+
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        Self.quarantine(file, source: download.originalRequest?.url, page: download.webView?.url)
+        saved(file, source: download.originalRequest?.url, page: download.webView?.url)
+    }
+
+    /// The Dock's Downloads stack bounces.
+    func saved(_ file: URL, source: URL?, page: URL?) {
+        Self.quarantine(file, source: source, page: page)
         DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+    }
+
+    /// The save button of WebKit's PDF viewer, which hands over the document and does nothing
+    /// else. As in Vane's tabs (Engine.swift).
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
+        let file = destination(for: suggestedFilename)
+        do { try data.write(to: file, options: .atomic) } catch {
+            return couldNotDownload(file, error.localizedDescription)
+        }
+        saved(file, source: originatingURL, page: w.url)
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
@@ -588,9 +649,13 @@ import WebKit
         // WebKit writes under the real name, and nothing here can resume it.
         if let file { try? FileManager.default.removeItem(at: file) }
         guard (error as NSError).code != NSURLErrorCancelled else { return }
+        couldNotDownload(file, error.localizedDescription)
+    }
+
+    func couldNotDownload(_ file: URL?, _ reason: String) {
         let alert = NSAlert()
         alert.messageText = "Couldn’t download \(file.map { "“\($0.lastPathComponent)”" } ?? "the file")"
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = reason
         if window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
@@ -613,9 +678,20 @@ import WebKit
         let e = error as NSError
         // Replaced by another load, turned into a download, or handled elsewhere.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
-        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
+        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) {
+            if w === web { ownLink = nil }
+            return
+        }
         guard let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        if w === web, ownLink != nil {
+            ownLink = nil
+            if !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
+                spentInput = lastInput
+                NSWorkspace.shared.open(url)
+                return
+            }
+        }
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: "\"", with: "&quot;")
@@ -720,6 +796,7 @@ import WebKit
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A pop-up's own site is no reason to replace the page in the main window.
             if WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
+                ownLink = url
                 web.load(action.request)
                 showWindow()   // clicked in a pop-up, it may be behind that, or closed
             }
@@ -913,7 +990,7 @@ import WebKit
     }
 
     func menu() -> NSMenu {
-        let name = ProcessInfo.processInfo.processName
+        let name = Self.name
         func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = NSMenu(title: title)

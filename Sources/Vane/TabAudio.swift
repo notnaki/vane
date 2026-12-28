@@ -108,10 +108,10 @@ import WebKit
         return muted;
       };
       // An SPA that swaps its player mid-session, or an ad break that inserts a fresh
-      // <video>, has to inherit the mute — otherwise "mute this tab" lasts until the next
+      // <video>, has to inherit the mute; otherwise "mute this tab" lasts until the next
       // one. ponytail: coalesced to 4Hz, because this fires on every DOM write on a busy
       // page and subtree discovery is not free. Ceiling: a player inserted and started
-      // inside that window is audible for up to 250ms before it inherits the mute —
+      // inside that window is audible for up to 250ms before it inherits the mute;
       // measured, and the reason page mute is the primary and this is the fallback.
       //
       // Not started until the tab is muted, which is the only thing it exists to keep
@@ -246,7 +246,8 @@ import WebKit
             // It has just gone quiet, so stamp the tab: that is where the auto-archive clock
             // starts. A tab nobody clicked but everybody listened to is not an idle tab.
             // See `Archive.idle`.
-            Suspension.allTabs.first { $0.id == id }?.lastQuiet = .now
+            let tab = Suspension.allTabs.first { $0.id == id }
+            if mutedIDs.contains(id) { tab?.lastMutedQuiet = .now } else { tab?.lastQuiet = .now }
         }
         sinks[id]?(audible)
         for o in observers { o(id) }

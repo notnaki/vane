@@ -8,7 +8,8 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "review-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "existing", password: "keep", profileID: profile) else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "existing", password: "keep", profileID: profile))
         let tab = Tab(profileID: profile)
         defer { tab.tearDown() }
         tab.pendingSave = PendingSave(host: origin.host, account: "new", password: "proposed")

@@ -138,8 +138,33 @@ final class WebAppRulesTests: XCTestCase {
                                      ("https://docs.google.com/", "https://mail.google.com/", false),
                                      ("https://login.example.com/", "https://app.example.com/", true),
                                      ("https://accounts.google.com/", "https://linear.app/", false),
+                                     ("https://github.com/login/oauth/authorize?client_id=x", "https://linear.app/", false),
                                      ("https://accounts.google.com.evil.com/", "https://www.youtube.com/", false)] {
             XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u(scope)), stays, link)
+        }
+        for (link, stays) in [("https://github.com/login/oauth/authorize?client_id=x&state=y", true),
+                              ("https://idp.example/sso?SAMLRequest=x", true), ("http://idp.example/sso?SAMLRequest=x", false),
+                              ("https://cas.example/login?service=https%3A%2F%2Flinear.app%2Fback", true),
+                              ("https://github.com/login?ref=client_id", false), ("https://github.blog/", false),
+                              ("https://notlinear.app/", false), ("https://idp.example/?ref=notlinear.app", false)] {
+            XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u("https://linear.app/"), redirectedFrom: u("https://linear.app/login/github")), stays, link)
+        }
+        for (from, stays) in [("https://linear.app/login?next=https%3A%2F%2Flinear.app%2Fhome", true),
+                              ("https://linear.app/go?to=https%3A%2F%2Fsite.example%2F%3Fclient_id%3D1", false),
+                              ("https://linear.app/go?to=site.example", false), ("https://linear.app/go?to=%53ite.example", false),
+                              ("https://linear.app/go?to=https://site.example%5C.linear.app/", false), ("https://linear.app/go?to=https%253A%252F%252Fother.example", false)] {
+            XCTAssertEqual(WebAppRules.signsIn(u("https://site.example/?client_id=1"), scope: u("https://linear.app/"), redirectedFrom: u(from)), stays, from)
+        }
+        for (link, scope) in [("https://login.linear.app/", "https://linear.app/"), ("https://accounts.google.com/x", "https://www.youtube.com/")] {
+            XCTAssertNil(WebAppRules.ownLink(u(link), sentTo: u("https://idp.example/?SAMLRequest=1"), scope: u(scope)), link)
+        }
+        // The app's own host has the sign-in's in it, and its link the way back.
+        let gist = u("https://gist.github.com/"), signIn = u("https://github.com/login/oauth/authorize?client_id=1")
+        XCTAssertNil(WebAppRules.ownLink(u("https://gist.github.com/auth?to=https://www.github.com/x"), sentTo: signIn, scope: gist))
+        // Through another host of the site, and through a stranger's.
+        for (hop, signsIn) in [("https://www.linear.app/sso", true), ("https://evil.example/r", false), ("https://linear.app.evil.example/r", false)] {
+            let link = WebAppRules.ownLink(u("https://linear.app/go"), sentTo: u(hop), scope: u("https://linear.app/"))!
+            XCTAssertEqual(WebAppRules.ownLink(link, sentTo: u("https://idp.example/?client_id=1"), scope: u("https://linear.app/")) == nil, signsIn, hop)
         }
     }
 

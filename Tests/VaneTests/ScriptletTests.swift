@@ -110,16 +110,36 @@ final class ScriptletTests: XCTestCase {
     }
 
     private func context(_ filters: String, host: String = "example.com", top: String? = nil,
-                         siteExceptions: [String] = []) throws -> JSContext {
+                         siteExceptions: [String] = [], before: String = "") throws -> JSContext {
         let table = Blocker.convert(filters).scriptlets
         let source = try XCTUnwrap(Scriptlets.source(table: table, siteExceptions: siteExceptions))
         let context = try XCTUnwrap(JSContext())
         context.exceptionHandler = { _, error in XCTFail("JS: \(error?.toString() ?? "")") }
-        context.evaluateScript(stubs)
+        context.evaluateScript(stubs + before)
         let ancestors = top.map { "['https://\($0)']" } ?? "[]"
         context.evaluateScript("var location = { hostname: '\(host)', ancestorOrigins: \(ancestors) };")
         context.evaluateScript(source)
         return context
+    }
+
+    func testScrollUnlockStylesReachThePageAndOtherStylesDoNot() throws {
+        let filters = "example.com,b.example##body,html:style(overflow: auto !important; position: initial !important;)"
+        let sheets = "document.adoptedStyleSheets = []; class CSSStyleSheet { replaceSync(css) { this.css = css; } }"
+        let page = try context(filters, before: sheets)
+        XCTAssertEqual(eval(page, "document.adoptedStyleSheets.map(s => s.css).join()").toString(),
+                       "@layer { body,html { overflow: auto !important; position: initial !important; } }")
+        XCTAssertEqual(eval(try context(filters, host: "other.example", before: sheets), "document.adoptedStyleSheets.length").toInt32(), 0)
+        let excepted = filters + "\nb.example#@#body,html:style(overflow: auto !important; position: initial !important;)"
+        XCTAssertEqual(eval(try context(excepted, host: "b.example", before: sheets), "document.adoptedStyleSheets.length").toInt32(), 0)
+        XCTAssertEqual(eval(try context(excepted, before: sheets), "document.adoptedStyleSheets.length").toInt32(), 1)
+        for exception in ["#@##app:style(overflow: auto !important)", "a.example#@##app:style(overflow: auto !important)"] {
+            let lines = "a.example###app:style(overflow: auto !important)\n" + exception
+            XCTAssertEqual(eval(try context(lines, host: "a.example", before: sheets), "document.adoptedStyleSheets.length").toInt32(), 0, exception)
+        }
+        let refused = ["##body:style(overflow: auto !important)", "~a.example##body:style(overflow: auto !important)",
+                       "a.example##.ad:style(height: 0 !important)", "a.example##.ad:style(overflow: hidden)", "a.example##body:style(overflow: auto; background: url(//b.example/x))",
+                       "a.example##body{}p:style(overflow: auto !important)", "a.example##+js(style, body)"]
+        for line in refused { XCTAssertEqual(Blocker.convert(line).skipped, 1, line) }
     }
 
     private func eval(_ context: JSContext, _ script: String) -> JSValue {

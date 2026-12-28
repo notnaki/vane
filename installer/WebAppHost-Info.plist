@@ -12,7 +12,7 @@
   <key>CFBundleShortVersionString</key> <string>1</string>
   <!-- A whole number. Raise it when a change to the host is worth offering to the apps
        already in people's Docks (File ▸ Update Dock Apps…): updating one costs it its data. -->
-  <key>CFBundleVersion</key>            <string>3</string>
+  <key>CFBundleVersion</key>            <string>4</string>
   <key>LSMinimumSystemVersion</key>     <string>26.0</string>
   <key>NSHighResolutionCapable</key>    <true/>
   <key>NSSupportsAutomaticTermination</key> <false/>

@@ -212,13 +212,24 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private static func rank(_ index: Int, among shared: [Bool]) -> Int { shared.prefix(index).count { $0 } }
 
     /// A new Mac's one empty Space, made at its first launch.
-    func untouchedFirstSpace() -> UUID? {
-        guard !profiles.sandboxed, profiles.spaces(for: ProfileManager.defaultID).count == 1 else { return nil }
-        return Spaces.emptyPlaceholder(in: ProfileManager.defaultID)
+    func untouchedFirstSpace() -> String? {
+        guard !profiles.sandboxed, let first = profiles.spaces(for: ProfileManager.defaultID).first,
+              profiles.spaces(for: ProfileManager.defaultID).count == 1,
+              // As `Spaces.firstSpace` made it.
+              first.icon == "cloud", first.colors == nil, first.appearance == nil, first.tint == nil, first.grain == nil,
+              first.colorHex == profiles.profiles.first(where: { $0.id == ProfileManager.defaultID })?.colorHex else { return nil }
+        return Spaces.emptyPlaceholder(in: ProfileManager.defaultID).flatMap(mark)
+    }
+    /// Its id, name and look: with another one, it is the person's own.
+    private func mark(_ id: UUID) -> String? {
+        profiles.spaces(for: ProfileManager.defaultID).first { $0.id == id }.map {
+            ([$0.id.uuidString, $0.name, $0.icon ?? "", $0.appearance ?? ""] + ($0.colors ?? [$0.colorHex ?? ""])).joined(separator: " ")
+        }
     }
     /// iCloud had Spaces for the profile: the empty one goes, or every new Mac would add one more to them all.
-    func dropFirstSpace(_ id: UUID) {
-        guard profiles.spaces(for: ProfileManager.defaultID).count > 1, Spaces.isEmpty(id, in: ProfileManager.defaultID) else { return }
+    func dropFirstSpace(_ mark: String) {
+        guard let id = UUID(uuidString: String(mark.prefix(36))), self.mark(id) == mark,
+              profiles.spaces(for: ProfileManager.defaultID).count > 1, Spaces.isEmpty(id, in: ProfileManager.defaultID) else { return }
         Spaces.delete(id, in: ProfileManager.defaultID)
     }
 
@@ -477,7 +488,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         try await captureBarrier()
         try ICloudApplyContext.check()
         try loadRemote()
-        let checkpoint = remoteCheckpoint()
+        let checkpoint = remoteCheckpoint(), remoteRows = Set(remoteItems.map(\.key))
         var remoteCommitted = false
         defer { if !remoteCommitted { restoreRemote(checkpoint) } }
         // Decide now whether the remote Space order wins: the Spaces applied below settle
@@ -538,7 +549,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         })
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
-        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline)
+        // Not told by another Mac's rows: they are here for a profile lost with its list too.
+        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline.filter { !remoteRows.contains($0.key) })
         // Bookmarks and visits wait on their database. They go before those: from the first Space,
         // folder or pin written here to `reconcileLiveLibrary` nothing may suspend, or a window
         // saving in between writes its old sidebar back over the new one, for every Mac.
@@ -802,6 +814,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         if !all.contains(where: { $0.id == sid }), deleting || ICloudApplyContext.baseline[item.key] != nil { return }
         if !all.contains(where: { $0.id == sid }) { try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: true, profileID: pid) }
         var space = all.first { $0.id == sid } ?? Space(id: sid, name: "Synced Space", profileID: pid)
+        // Unpinned here, alone or with its folder: the row in Today is this Mac's own tab, and the
+        // end of the pin it was must not take it out of its folder there.
+        if deleting, item.category == .pinnedTabs,
+           space.layout?.tabs.contains(where: { $0.id.uuidString == item.id && $0.kind == .today }) == true { return }
         let requestedKind: TabKind = item.category == .pinnedTabs ? .pinned : try field(item, "section", TabKind.self)
         guard requestedKind == .pinned || requestedKind == .today else { throw CocoaError(.fileReadCorruptFile) }
         var currentKind = requestedKind

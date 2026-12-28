@@ -390,7 +390,12 @@ extension BrowserImport {
                 try snapshot(file, copying: true) { db in
                     let hasVisits = try hasTable("visits", in: db, file: file)
                     // As above: Chrome's History leaves these out.
-                    let shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
+                    var shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
+                    // Redirect hops are not hidden there. They lack CHAIN_END, and have the same time
+                    // and title as the page they led to. 3 and 4 are frames, 10 a search engine's site.
+                    if hasVisits, try hasColumn("transition", of: "visits", in: db, file: file) {
+                        shown += " AND v.transition & 0x20000000 AND v.transition & 0xFF NOT IN (3, 4, 10)"
+                    }
                     let sql = hasVisits ? """
                         SELECT u.url, u.title, v.visit_time FROM visits v
                         JOIN urls u ON u.id = v.url WHERE v.visit_time > 0 AND \(shown) ORDER BY v.visit_time DESC
@@ -613,8 +618,8 @@ extension BrowserImport {
         // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
         let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
         let name = family(of: p).isFirefox
-            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
-            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
+            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(p.name ?? firefoxName))")
+            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.label))")
         // An Arc replacement's Spaces live in its own files, not in Chromium's session.
         // Falls through to the Chromium session when the library isn't there.
         if let indie = indie(p), let folder = p.profile == "Library" ? path : libraryFolder(indie, for: path),

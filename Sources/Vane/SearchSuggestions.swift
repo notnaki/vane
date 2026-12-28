@@ -102,8 +102,11 @@ import Foundation
     static func looksLikeURL(_ s: String) -> Bool {
         if s.contains("://") || s.contains("@") { return true }
         if s.hasPrefix("/") || s.hasPrefix("~/") { return true }
-        // `name:something`, as Chrome does: the start of an address, not a phrase yet.
-        if s.prefix(while: { !$0.isWhitespace }).dropLast().contains(":") { return true }
+        // `name:something`, as Chrome does: the start of an address. With a space after it, it is
+        // a search again (`site:example.com shoes`, `3:10 to Yuma`), but not a path: `nas:/My Files`.
+        let word = s.prefix { !$0.isWhitespace }
+        if word.dropLast().contains(":"),
+           word.endIndex == s.endIndex || s.contains("/") || s.contains("\\") { return true }
         return Search.url(for: s) != Search.search(s)
     }
 

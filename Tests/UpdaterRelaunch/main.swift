@@ -78,4 +78,35 @@ try parse.run(); parse.waitUntilExit()
 let valid = signer.terminationStatus == 0 && real.terminationStatus != 0
     && !fm.fileExists(atPath: receipt.path) && parse.terminationStatus == 3
 print("\(valid ? "PASS" : "FAIL"): real codesign refuses an ad-hoc Vane under the team relaunch requirement")
-exit(ok && refused && callback && guarded && valid ? 0 : 1)
+// Vane puts its icon on its own bundle at every launch, which leaves Finder information there:
+// a restored copy that has run must still pass. Signed ad hoc, so the team is not asked for.
+let ran = root.appendingPathComponent("Ran.app")
+let contents = ran.appendingPathComponent("Contents")
+try fm.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[0]), to: contents.appendingPathComponent("MacOS/Vane"))
+let info = ["CFBundleIdentifier": "io.github.notnaki.vane", "CFBundleExecutable": "Vane", "CFBundlePackageType": "APPL"]
+try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+    .write(to: contents.appendingPathComponent("Info.plist"))
+let adHoc = Process()
+adHoc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+adHoc.arguments = ["--force", "--sign", "-", ran.path]
+try adHoc.run(); adHoc.waitUntilExit()
+var finderInfo = [UInt8](repeating: 0, count: 32)
+finderInfo[8] = 0x04 // has a custom icon
+let stamped = setxattr(ran.path, "com.apple.FinderInfo", finderInfo, finderInfo.count, 0, 0) == 0
+let teamless = root.appendingPathComponent("teamless")
+try Data("""
+    #!/bin/sh
+    for a in "$@"; do shift; case "$skip$a" in -R) skip=y;; y*) skip=;; *) set -- "$@" "$a";; esac; done
+    exec /usr/bin/codesign "$@"
+
+    """.utf8).write(to: teamless)
+try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: teamless.path)
+let reopened = Process()
+reopened.executableURL = URL(fileURLWithPath: "/bin/sh")
+reopened.arguments = ["-c", UpdateRelaunch.script(parentPID: Int32.max, target: ran, isolatedDirectory: nil,
+    opener: URL(fileURLWithPath: "/usr/bin/true"), verifier: teamless)]
+try reopened.run(); reopened.waitUntilExit()
+let iconed = adHoc.terminationStatus == 0 && stamped && reopened.terminationStatus == 0
+print("\(iconed ? "PASS" : "FAIL"): a restored bundle that has run, with Vane's icon on it, opens again")
+exit(ok && refused && callback && guarded && valid && iconed ? 0 : 1)

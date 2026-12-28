@@ -81,9 +81,33 @@ public actor ICloudJournal {
     /// has them.
     public static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
 
-    /// Profiles whose saved Spaces could not be read here and were started over, an id a line,
-    /// until `noteLostSpaces` has them.
-    public static func lostSpacesMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-lost-spaces") }
+    /// What this device lost without anyone deleting it: a profile a line and the categories whose
+    /// file was gone or could not be read, its Spaces' when none is named. Until `noteLost` has them.
+    public static func lostMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-lost-spaces") }
+    public static let inSpaces: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
+    public static func lost(in directory: URL) throws -> [UUID: Set<ICloudCategory>] {
+        let marker = lostMarker(in: directory)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return [:] }
+        var lost: [UUID: Set<ICloudCategory>] = [:]
+        for line in try String(contentsOf: marker, encoding: .utf8).split(separator: "\n") {
+            let words: [String] = line.split(separator: " ").map { String($0) }
+            guard let first = words.first, let profile = UUID(uuidString: first) else { continue }
+            let named = Set(words.dropFirst().compactMap { ICloudCategory(rawValue: $0) })
+            lost[profile, default: []].formUnion(words.count == 1 ? inSpaces : named)
+        }
+        return lost
+    }
+    /// Without a journal iCloud was never on, and there is nothing to say.
+    public static func markLost(_ more: [UUID: Set<ICloudCategory>], in directory: URL) throws {
+        guard FileManager.default.fileExists(atPath: file(in: directory).path) else { return }
+        let known = try lost(in: directory)
+        let all = known.merging(more) { $0.union($1) }.filter { !$0.value.isEmpty }
+        guard all != known else { return }
+        let lines: [String] = all.map { profile, categories in
+            ([profile.uuidString] + categories.map(\.rawValue).sorted()).joined(separator: " ")
+        }
+        try Data(lines.sorted().joined(separator: "\n").utf8).write(to: lostMarker(in: directory), options: .atomic)
+    }
 
     public init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = Self.file(in: directory)
@@ -284,15 +308,25 @@ public actor ICloudJournal {
         try save(next)
     }
 
-    /// The saved Spaces of `profiles` could not be read, so this device started them over. What
-    /// it knew of them leaves the baseline: missing here is not deleted, and iCloud's copies
-    /// come back. Everything else keeps its baseline, so nothing older here is sent again.
-    public func noteLostSpaces(of profiles: Set<UUID>) throws {
+    /// The file that held these categories of these profiles could not be read or is gone, so this
+    /// device started it over. What it knew of them leaves the baseline: missing here is not
+    /// deleted, and iCloud's copies come back. Everything else keeps its baseline, so nothing
+    /// older here is sent again.
+    public func noteLost(_ lost: [UUID: Set<ICloudCategory>]) throws {
+        func isLost(_ profile: UUID?, _ category: ICloudCategory) -> Bool { profile.flatMap { lost[$0] }?.contains(category) == true }
         var next = state
-        let inside: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
-        next.baseline = next.baseline.filter { !(inside.contains($0.value.category) && $0.value.profileID.map(profiles.contains) == true) }
-        next.ancestorInventory = next.ancestorInventory?.filter { $0.kind == .profile || !profiles.contains($0.profileID) }
+        next.baseline = next.baseline.filter { !isLost($0.value.profileID, $0.value.category) }
+        next.ancestorInventory?.removeAll { isLost($0.profileID, $0.kind == .profile ? .profiles : .spaces) }
+        guard next != state else { return }
         try save(next)
+    }
+
+    /// The list of profiles was made again: one it does not have is missing, not deleted. What
+    /// this device had open or downloaded in it is gone for the others to know.
+    public func noteLost(besides listed: Set<UUID>) throws {
+        let known = Set((state.ancestorInventory ?? []).map(\.profileID)).union(state.baseline.values.compactMap(\.profileID))
+        let shared = Set(ICloudCategory.allCases).subtracting([.openTabs, .recentlyClosedTabs, .downloadHistory])
+        try noteLost(Dictionary(uniqueKeysWithValues: known.subtracting(listed).map { ($0, shared) }))
     }
 
     /// The first exchange of each category after a backup restore, once its records are

@@ -236,6 +236,8 @@ final class FileSystemAccessDiskTests: XCTestCase {
         try handle.truncate(atOffset: UInt64(FileAccessDisk.maxReadSize + 1))    // sparse: nothing is written
         try handle.close()
         XCTAssertEqual(error { _ = try FileAccessDisk.read(path, at: 0, length: 4, expect: nil) }, "NotReadableError")
+        XCTAssertEqual(try FileAccessDisk.read(path, at: 0, length: 0, expect: nil).size, FileAccessDisk.maxReadSize + 1,
+                       "its size can be asked, for a dropped file the page already holds")
     }
 
     func testADiscardOnTheStreamQueueWaitsForAWriteInFlight() throws {

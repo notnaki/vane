@@ -17,6 +17,12 @@ package protocol ICloudSecretsKeychain: Sendable {
 @MainActor package protocol ICloudSecretsLocalStore: AnyObject {
     func snapshot(kind: ICloudSecrets.Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [ICloudSecrets.Identity: Data]
     func apply(_ identity: ICloudSecrets.Identity, value: Data?, expected: Data?, admission: @escaping @Sendable () throws -> Void) async throws -> Bool
+    /// Which keychain the originals are in, and whether it took another one's place; nil when
+    /// that can't be told.
+    func keychainID() async throws -> (id: String, replaced: Bool)?
+}
+extension ICloudSecretsLocalStore {
+    package func keychainID() async throws -> (id: String, replaced: Bool)? { nil }
 }
 
 @MainActor package final class ICloudSecrets {
@@ -93,6 +99,8 @@ package protocol ICloudSecretsKeychain: Sendable {
         var epoch: String
         var values: [Identity: Baseline] = [:]
         var erasedPayloads: Set<UUID> = []
+        /// The keychain these were read from (`keychainID`).
+        var keychain: String?
     }
     private struct ResetMarker: Codable, Sendable {
         var schema = 1
@@ -221,6 +229,15 @@ package protocol ICloudSecretsKeychain: Sendable {
                 let snapshot = try await local.snapshot(kind: kind, admission: { try permit.check() })
                 try check(permit, generationIsCurrent)
                 guard snapshot.count <= 20_000, snapshot.values.allSatisfy({ $0.count <= 64 * 1024 }) else { throw Failure.invalidData }
+                let keychain = try await local.keychainID()
+                try check(permit, generationIsCurrent)
+                if baselines.keychain != keychain?.id {
+                    // macOS replaced the login keychain: what is missing went with the old one and
+                    // was not deleted, so iCloud's copies come back. No id: an earlier version's,
+                    // and one from before seals leaves only the empty keychain to tell by.
+                    if baselines.keychain != nil || keychain?.replaced == true || snapshot.isEmpty { baselines = Baselines(epoch: epoch) }
+                    baselines.keychain = keychain?.id
+                }
                 for identity in Set(snapshot.keys).union(versions.map(\.identity)).union(baselines.values.keys) {
                     try identity.validate()
                     try check(permit, generationIsCurrent)
@@ -714,6 +731,15 @@ package protocol ICloudSecretsKeychain: Sendable {
     }
 
     private final class SystemLocalStore: ICloudSecretsLocalStore {
+        /// Told by the seal key, which is made once in each keychain (`Passwords.stampSeals`).
+        func keychainID() async throws -> (id: String, replaced: Bool)? {
+            try await Passwords.perform {
+                PasswordSeal.recheck()     // replaced during the snapshot, it fails here
+                guard let key = try PasswordSeal.gate().key else { return nil }
+                return (digest(Data(HMAC<SHA256>.authenticationCode(for: Data("vane.keychain".utf8), using: key))),
+                        UserDefaults.vane.bool(forKey: PasswordSeal.replacedKey))
+            }
+        }
         func snapshot(kind: Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [Identity: Data] {
             switch kind {
             case .passwords:

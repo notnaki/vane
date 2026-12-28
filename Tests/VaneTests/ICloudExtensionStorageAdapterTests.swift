@@ -320,6 +320,10 @@ import VaneCore
             XCTAssertTrue(afterRestart.isEmpty)
             XCTAssertTrue(owner.profiles.isEmpty)
             XCTAssertTrue(owner.ensureCalls.isEmpty)
+            owner.profiles = [profile]      // left out by an older list, and back from iCloud
+            try await restarted.apply([incoming], deleted: [], enabled: [.extensionSyncData])
+            let back = try await restarted.capture([.extensionSyncData])
+            XCTAssertEqual(back, [incoming])
         }
     }
 

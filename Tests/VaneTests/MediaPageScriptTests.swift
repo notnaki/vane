@@ -18,6 +18,16 @@ import XCTest
         return tab
     }
 
+    /// One character past U+00FF, an em dash in a comment say, and WebKit keeps the whole script at
+    /// two bytes a character: in Vane for each loaded tab, and again in the page's process.
+    func testPageScriptsTakeOneByteACharacter() {
+        TestEnvironment.prepare()
+        let scripts = Tab.contentController(profileID: Profile.incognito.id).userScripts
+        XCTAssertGreaterThan(scripts.count, 20)
+        let wide = scripts.filter { script in script.source.unicodeScalars.contains { $0.value > 0xFF } }
+        XCTAssertEqual(wide.map { String($0.source.prefix(120)) }, [])
+    }
+
     func testAPlayerThePageRemovesIsNoLongerPlaying() async throws {
         let tab = try await page("<video id=v></video>")
         _ = try await tab.web.evaluateJavaScript("""

@@ -58,6 +58,10 @@ import Foundation
     private var activeAdmission: ICloudAdmission?
     private var activeSyncID: UUID?
     private var syncAgain = false
+    /// Between the parts of a first sync, a new Mac's one empty Space (`untouchedFirstSpace`): after
+    /// one part there are more Spaces. Empty once iCloud turns out to have it too: then it is
+    /// another Mac's, tabs and all, and not this one's to drop.
+    private static let firstSpace = "icloud.firstSpace"
     private var removalInProgress = false
     private var wake: NSObjectProtocol?
     private var accountChange: AnyCancellable?
@@ -68,8 +72,11 @@ import Foundation
          transport: (any ICloudTransport)? = nil, adapters: [any ICloudAdapter]? = nil,
          secrets: ICloudSecrets? = nil, recovery: (@MainActor () async throws -> Void)? = nil) {
         self.directory = directory; self.defaults = defaults
-        deviceID = defaults.string(forKey: "icloud.deviceID") ?? UUID().uuidString
+        let known = defaults.string(forKey: "icloud.deviceID")
+        deviceID = known ?? UUID().uuidString
         defaults.set(deviceID, forKey: "icloud.deviceID")
+        // Made once and kept with the settings: none beside a journal means the settings were reset.
+        if known == nil, FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) { defaults.set(true, forKey: Self.settingsReset) }
         masterEnabled = defaults.bool(forKey: "icloud.enabled")
         needsAccountConsent = defaults.bool(forKey: "icloud.needsAccountConsent")
         enabledCategories = Set(ICloudCategory.allCases.filter { category in
@@ -163,7 +170,7 @@ import Foundation
         secrets?.pause()
     }
     private func requireAccountReview() {
-        revoke(); masterEnabled = false; needsAccountConsent = true; saveSwitches()
+        revoke(); defaults.removeObject(forKey: Self.firstSpace); masterEnabled = false; needsAccountConsent = true; saveSwitches()
         lastError = ICloudFailure.accountChanged.localizedDescription; status = "Review your Apple Account"
     }
     private func saveSwitches() {
@@ -263,6 +270,11 @@ import Foundation
         }
     }
 
+    /// What was in settings that were reset is missing here, not deleted, and what is there now is
+    /// what Vane starts with. As on a new Mac, these take in what iCloud holds before they send.
+    private static let settingsReset = "icloud.settingsReset"
+    private static let inSettings: Set<ICloudCategory> = [.favourites, .recentlyClosedTabs, .boosts, .appearance, .readerPreferences,
+        .search, .keyboardShortcuts, .portablePreferences, .siteSettings, .contentBlocking]
     private func prepareJournal() async throws -> ICloudJournal {
         let journal: ICloudJournal
         if let open = self.journal { journal = open } else {
@@ -270,6 +282,14 @@ import Foundation
             let opened = try await Task.detached(priority: .utility) { try ICloudJournal(directory: directory, deviceID: deviceID) }.value
             // Another caller may have opened it meanwhile; one actor owns the file.
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
+        }
+        let anew: [(String, Set<ICloudCategory>)] = [(Self.settingsReset, Self.inSettings), (ProfileManager.madeAgain, [.profiles])]
+        for (key, categories) in anew where defaults.bool(forKey: key) {
+            if key == ProfileManager.madeAgain, let library {
+                try await journal.noteLost(besides: Set(library.profiles.profiles.map(\.id)))
+            }
+            try await journal.forget(categories)
+            defaults.removeObject(forKey: key)
         }
         if await journal.deviceID != deviceID { try await journal.adopt(device: deviceID) }
         return journal
@@ -316,6 +336,26 @@ import Foundation
         var at: Date?
     }
     private var restoreRead: Task<Void, Never>?
+
+    /// Each launch, before a window or a store makes an empty one in its place: a file that is not
+    /// there took what it held with it, and the next sync would delete that on every device. Naming
+    /// one a profile never had costs nothing. Open tabs and downloads are this Mac's own rows.
+    package static func markMissingFiles(of profiles: [UUID], in directory: URL) {
+        func missing(_ url: URL) -> Bool { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0) == 0 }
+        var lost: [UUID: Set<ICloudCategory>] = [:]
+        for id in profiles {
+            let files: [(URL, Set<ICloudCategory>)] = [
+                (ProfileManager.spacesURL(for: id, in: directory), ICloudJournal.inSpaces),
+                (ProfileManager.dbURL(for: id, in: directory), [.bookmarks, .history]),
+                (EaselStore.file(profileID: id, directory: directory), [.easels]),
+                (ReadingQueueFiles.profileURL(id, in: directory), [.readingQueue, .offlineArticles]),
+                (WorkspaceTemplates.url(profile: id, directory: directory), [.spaceTemplates]),
+                (ExtensionCodeStore(profileID: id, directory: directory).index, [.extensions, .extensionSyncData])]
+            for (file, categories) in files where missing(file) { lost[id, default: []].formUnion(categories) }
+        }
+        do { try ICloudJournal.markLost(lost, in: directory) }
+        catch { NSLog("[vane] could not note missing files for iCloud: %@", String(describing: error)) }
+    }
 
     /// The first launch after a backup restore, before any window opens and so before
     /// anything the user does: reads the restored library's identities and saves them in
@@ -388,12 +428,16 @@ import Foundation
     /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
-        let lost = ICloudJournal.lostSpacesMarker(in: directory)
-        if FileManager.default.fileExists(atPath: lost.path) {
-            let profiles = try String(contentsOf: lost, encoding: .utf8).split(separator: "\n").compactMap { UUID(uuidString: String($0)) }
-            try await prepareJournal().noteLostSpaces(of: Set(profiles))
-            try FileManager.default.removeItem(at: lost)
+        var lost = try ICloudJournal.lost(in: directory)
+        if let profiles = library?.profiles {
+            // Every category, not only the library's: the profiles of a list that could not be read
+            // would count as deleted, with all that is in them.
+            guard profiles.isProfileListReadable else { throw ICloudFailure.storage("The saved profile list couldn’t be read, so nothing was synced.") }
+            for profile in profiles.lostProfiles { lost[profile] = Set(ICloudCategory.allCases) }
         }
+        if !lost.isEmpty { try await prepareJournal().noteLost(lost) }
+        let named = ICloudJournal.lostMarker(in: directory)
+        if FileManager.default.fileExists(atPath: named.path) { try FileManager.default.removeItem(at: named) }
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
         var snapshot = RestoreSnapshot()
@@ -559,7 +603,8 @@ import Foundation
             // A Mac new to this account, or to a category, only takes in what is there, then sends
             // in a second round: its fresh install's defaults must not replace years of use elsewhere.
             let joining = await journal.joining(enabled), new = !(await journal.joined)
-            let firstSpace = joining.contains(.spaces) ? library?.untouchedFirstSpace() : nil
+            // Kept from the first part of iCloud to the last: after one, there are more Spaces than that.
+            var first: String? = joining.contains(.spaces) ? defaults.string(forKey: Self.firstSpace) ?? library?.untouchedFirstSpace() : nil
             try await capture(enabled, into: journal, admitted: token)
             guard admitted(token) else { return }
             if enabled.contains(where: { !$0.isSecret }) {
@@ -582,6 +627,9 @@ import Foundation
             let currentAccount = try await transport.account()
             guard admitted(token) else { return }
             guard currentAccount == account else { throw ICloudFailure.accountChanged }
+            if let mark = first, result.received.contains(where: {
+                $0.category == .spaces && $0.deletion == nil && mark.hasPrefix($0.id)
+            }) { first = "" }
             if !result.reset.isEmpty {
                 revoke()
                 enabledCategories.subtract(result.reset)
@@ -597,6 +645,8 @@ import Foundation
             guard result.received.allSatisfy({ enabled.contains($0.category) && !$0.category.isSecret }) else {
                 throw ICloudFailure.invalid("iCloud returned a disabled data category.")
             }
+            // Before any of iCloud's Spaces are here, however this round ends.
+            defaults.set(first, forKey: Self.firstSpace)
             // Reading the whole library twice more and writing it all back is a stutter a minute.
             // Once an hour all the same, for anything an apply could not finish.
             let revision = await journal.revision
@@ -649,12 +699,12 @@ import Foundation
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
-            // After a part of iCloud too: the next round no longer knows which Space was the first.
-            if let firstSpace { library?.dropFirstSpace(firstSpace) }
             if !result.complete {
                 // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
                 syncAgain = true; status = "Downloading from iCloud…"; return
             }
+            if let first { library?.dropFirstSpace(first) }
+            defaults.removeObject(forKey: Self.firstSpace)
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { syncAgain = true }

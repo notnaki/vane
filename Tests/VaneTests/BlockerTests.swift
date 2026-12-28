@@ -336,13 +336,13 @@ extension BlockerTests {
     /// Each exception cancels what comes before it, so the order says what a site keeps.
     func testPageExceptionsAndImportantRulesTakeTheirPlaceInTheList() throws {
         let result = Blocker.convertSources(["||ads.example^\n##.generic\na.example##.own\n||strong.example^$third-party,important",
-                                             "@@||shop.example^$generichide\n@@||b.example^$ghide\n@@||c.example^$elemhide\n@@||d.example^$document\n@@||ok.example^"])
+                                             "@@||shop.example^$generichide\n@@||b.example^$ghide\n@@||c.example^$elemhide\n@@||d.example^$document\n@@||strong.example^$domain=needs.example"])
         XCTAssertEqual(result.skipped, 0)
         XCTAssertEqual(result.rules, 9)
         let rules = try JSONDecoder().decode([BlockRule].self, from: Data(result.json.utf8))
         XCTAssertEqual(rules.map { $0.action.selector ?? $0.trigger.ifDomain?.joined(separator: " ") ?? $0.action.type },
-                       [".generic", "*shop.example *b.example", ".own", "*c.example", "block", "ignore-previous-rules", "block", "*d.example"])
-        XCTAssertEqual(rules[6].trigger.loadType, ["third-party"])
+                       [".generic", "*shop.example *b.example", ".own", "*c.example", "block", "block", "*needs.example", "*d.example"])
+        XCTAssertEqual(rules[5].trigger.loadType, ["third-party"])
         XCTAssertEqual(Blocker.convert("@@||shop.example^$generichide\n@@||shop.example^$generichide,badfilter").rules, 0)
         XCTAssertEqual(Blocker.convert("@@||shop.example/page^$generichide\n@@||shop.example^$important").skipped, 2)
     }

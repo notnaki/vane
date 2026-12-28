@@ -113,6 +113,47 @@ import XCTest
         XCTAssertEqual(same, "false false true")
     }
 
+    func testATabPartWayThroughSavingIsNotPutToSleep() async throws {
+        picks = [URL(fileURLWithPath: folder + "/export.bin")]
+        let tab = try await load("/fsa")
+        _ = try await js(tab, "window.writer = await (await showSaveFilePicker()).createWritable(); await writer.write('half');")
+        XCTAssertTrue(DevicesHooks.inUse(tab.id))
+        _ = try await js(tab, "await writer.close();")
+        XCTAssertFalse(DevicesHooks.inUse(tab.id))
+    }
+
+    func testTheFilesOfAFolderAreSavedAllAtOnce() async throws {
+        let tab = try await load("/fsa")
+        let saved = try await js(tab, """
+            const folder = await showDirectoryPicker({ mode: 'readwrite' });
+            const writers = await Promise.all(Array.from({ length: 100 }, async (_, i) =>
+              (await folder.getFileHandle(i + '.txt', { create: true })).createWritable()));
+            await Promise.all(writers.map(async (writer, i) => { await writer.write(String(i)); await writer.close(); }));
+            return 'saved';
+            """)
+        XCTAssertEqual(saved, "saved")
+        XCTAssertEqual(try String(contentsOfFile: folder + "/99.txt", encoding: .utf8), "99")
+    }
+
+    func testABufferUsedAgainDuringALongWriteIsSavedAsItWas() async throws {
+        let target = URL(fileURLWithPath: folder + "/export.bin")
+        picks = [target]
+        let tab = try await load("/fsa")
+        let size = FileSystemAccess.chunk * 2 + 5
+        _ = try await js(tab, """
+            const writer = await (await showSaveFilePicker()).createWritable();
+            await new Promise(done => setTimeout(done));    // the stream has started
+            const data = new Uint8Array(\(size)).fill(7), written = writer.write(data);
+            data.fill(0);
+            structuredClone(data.buffer, { transfer: [data.buffer] });
+            await written;
+            await writer.close();
+            """)
+        let disk = try Data(contentsOf: target)
+        XCTAssertEqual(disk.count, size)
+        XCTAssertTrue(disk.allSatisfy { $0 == 7 })
+    }
+
     func testSaveThenOpenAFileBiggerThanOneMessage() async throws {
         let target = URL(fileURLWithPath: folder + "/drawing.excalidraw")
         picks = [target]
@@ -238,10 +279,14 @@ import XCTest
         try Data("twin".utf8).write(to: URL(fileURLWithPath: folder + "/twin/readme.txt"))
         let tab = try await load("/drop")
         tab.web.setFrameSize(NSSize(width: 400, height: 400))
-        let files = ["/readme.txt", "/src", "/twin/readme.txt"].map { folder + $0 }
+        XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/film.mov", contents: nil))
+        let film = try FileHandle(forWritingTo: URL(fileURLWithPath: folder + "/film.mov"))
+        try film.truncate(atOffset: UInt64(FileAccessDisk.maxReadSize + 1))    // sparse: nothing is written
+        try film.close()
+        let files = ["/readme.txt", "/src", "/twin/readme.txt", "/film.mov"].map { folder + $0 }
         try await drop(files, on: tab)
         let first = try await js(tab, """
-            const [file, dir, twin] = await drops[0];
+            const [file, dir, twin, film] = await drops[0];
             window.file = file; window.step = 'handles';
             const text = async handle => (await handle.getFile()).text();
             await new Promise((resolve, reject) => {
@@ -265,14 +310,16 @@ import XCTest
             window.step = 'read back';
             return [file instanceof FileSystemFileHandle, await text(file), dir.kind, dir.name, await text(twin),
                     await file.queryPermission({ mode: 'readwrite' }), await recent.handle.isSameEntry(file),
-                    await text(recent.all[1])].join(' ');
+                    await text(recent.all[1]), (await film.getFile()).size].join(' ');
             """)
-        XCTAssertEqual(first, "true hello directory src twin prompt true twin")
+        XCTAssertEqual(first, "true hello directory src twin prompt true twin \(FileAccessDisk.maxReadSize + 1)")
         XCTAssertTrue(prompts.isEmpty, "reading what was dropped asks nothing")
-        _ = try await js(tab, """
+        let saved = try await js(tab, """
             window.step = 'save';
-            const w = await file.createWritable(); await w.write('changed'); await w.close(); return '';
+            const w = await file.createWritable(); await w.write('changed'); await w.close();
+            return (await file.getFile()).text();
             """)
+        XCTAssertEqual(saved, "changed", "not the file as it was dropped")
         XCTAssertEqual(prompts, ["edit readme.txt"])
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
 

@@ -23,7 +23,8 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "collision-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile) else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile))
         XCTAssertThrowsError(try Passwords.saveChecked(origin: origin, account: "ada", password: "replacement", profileID: profile, replacingExisting: false))
         XCTAssertEqual(Passwords.password(origin: origin, account: "ada", profileID: profile), "existing")
     }
@@ -49,7 +50,8 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "replace-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile) else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile))
         XCTAssertEqual(mark(try XCTUnwrap(Passwords.referenceChecked(origin: origin, account: "ada", profileID: profile))), errSecSuccess)
         XCTAssertEqual(comment(try Passwords.referenceChecked(origin: origin, account: "ada", profileID: profile)), "matched-item")
         try Passwords.saveChecked(origin: origin, account: "ada", password: "replacement", profileID: profile)
@@ -62,8 +64,9 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "identity-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile),
-              Passwords.save(origin: origin, account: "bob", password: "other", profileID: profile) else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile))
+        XCTAssertTrue(Passwords.save(origin: origin, account: "bob", password: "other", profileID: profile))
         let login = Passwords.Login(origin: origin, account: "ada")
         XCTAssertEqual(mark(try XCTUnwrap(Passwords.referenceChecked(origin: origin, account: "ada", profileID: profile))), errSecSuccess)
         try Passwords.editChecked(login, origin: origin, account: "ada", password: "updated", profileID: profile)
@@ -83,7 +86,8 @@ import XCTest
         TestEnvironment.prepare()
         let namespace = "test-\(UUID().uuidString.lowercased())"
         defer { _ = AIKeys.deleteEverything(namespace: namespace) }
-        guard AIKeys.save("first-fixture", account: "fixture", namespace: namespace) == errSecSuccess else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertEqual(AIKeys.save("first-fixture", account: "fixture", namespace: namespace), errSecSuccess)
         func reference() -> Data? {
             var out: CFTypeRef?
             let status = SecItemCopyMatching([kSecClass as String: kSecClassGenericPassword,
@@ -127,8 +131,8 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "unfinished-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard addLeftover(origin: origin, account: "ada", password: "unfinished", profile: profile) == errSecSuccess
-        else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertEqual(addLeftover(origin: origin, account: "ada", password: "unfinished", profile: profile), errSecSuccess)
         XCTAssertEqual(leftovers(profile: profile), 1)
         XCTAssertTrue(try Passwords.allChecked(profileID: profile).isEmpty)
         XCTAssertTrue(Passwords.matches(origin: origin, profileID: profile).isEmpty)
@@ -147,10 +151,10 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "settle-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "kept", password: "current", profileID: profile),
-              addLeftover(origin: origin, account: "kept", password: "unfinished", profile: profile) == errSecSuccess,
-              addLeftover(origin: origin, account: "ada", password: "finished", profile: profile) == errSecSuccess
-        else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "kept", password: "current", profileID: profile))
+        XCTAssertEqual(addLeftover(origin: origin, account: "kept", password: "unfinished", profile: profile), errSecSuccess)
+        XCTAssertEqual(addLeftover(origin: origin, account: "ada", password: "finished", profile: profile), errSecSuccess)
         XCTAssertTrue(Passwords.settleInterruptedSaves())
         XCTAssertEqual(leftovers(profile: profile), 0)
         XCTAssertEqual(Passwords.password(origin: origin, account: "kept", profileID: profile), "current")
@@ -164,9 +168,9 @@ import XCTest
         TestEnvironment.prepare()
         let profile = UUID(), origin = PasswordOrigin(host: "rename-\(UUID()).invalid")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile),
-              let existing = try Passwords.referenceChecked(origin: origin, account: "ada", profileID: profile)
-        else { throw XCTSkip("Isolated Keychain unavailable") }
+        try TestEnvironment.requireKeychain()
+        XCTAssertTrue(Passwords.save(origin: origin, account: "ada", password: "existing", profileID: profile))
+        let existing = try XCTUnwrap(Passwords.referenceChecked(origin: origin, account: "ada", profileID: profile))
         var item: [String: Any] = [kSecClass as String: kSecClassInternetPassword,
             kSecAttrServer as String: origin.host, kSecAttrProtocol as String: origin.keychainProtocol,
             kSecAttrCreator as String: KeychainReplace.creator, kSecAttrSynchronizable as String: false,
@@ -315,6 +319,34 @@ extension PasswordSeal {
             add: { _, _ in errSecParam }, delete: { _ in errSecParam }, update: { _, _ in errSecParam })))
         XCTAssertFalse(listed, "No stamping pass once the key exists")
         XCTAssertNil(UserDefaults.vane.object(forKey: PasswordSeal.stampedKey))
+    }
+
+    /// macOS replaced the login keychain, and the key went with the logins. Without a new one
+    /// nothing could ever be saved again. A login that is there without its key stays untrusted.
+    func testAReplacedKeychainGetsANewKeyOnlyWithNoLoginInIt() throws {
+        TestEnvironment.prepare()
+        let current = try XCTUnwrap(PasswordSeal.key())
+        let previous = UserDefaults.vane.object(forKey: PasswordSeal.stampedKey)
+        defer {
+            PasswordSeal.setLoader { current }
+            UserDefaults.vane.set(previous, forKey: PasswordSeal.stampedKey)
+        }
+        PasswordSeal.markStamped()
+        PasswordSeal.setLoader { nil }
+        XCTAssertThrowsError(try PasswordSeal.gate())
+        var item: [String: Any] = [kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+            kSecAttrAccount as String: "planted", kSecValuePersistentRef as String: Data([1])]
+        item[kSecAttrSecurityDomain as String] = Passwords.namespace(profileID: UUID(), dataDir: Store.overrideDirectory)
+        func keychain(_ items: [[String: Any]]) -> IntegrationTokens.Keychain {
+            .init(copy: { _, result in
+                result?.pointee = items as CFArray
+                return items.isEmpty ? errSecItemNotFound : errSecSuccess
+            }, add: { _, _ in errSecParam }, delete: { _ in errSecParam }, update: { _, _ in errSecParam })
+        }
+        XCTAssertTrue(Passwords.stampSeals(keychain: keychain([item])))
+        XCTAssertThrowsError(try PasswordSeal.gate())
+        XCTAssertTrue(Passwords.stampSeals(keychain: keychain([])))
+        XCTAssertNotNil(try PasswordSeal.gate().key)
     }
 
     /// An owned login whose secret the user refused to Vane keeps the pass open, so it is

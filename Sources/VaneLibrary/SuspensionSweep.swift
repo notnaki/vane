@@ -11,11 +11,15 @@ import vane
     /// process. `playing` and `hasInput` are filled in later, only for tabs that got this
     /// far, because both cost a round trip into WebKit.
     private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool, warm: Bool) -> Suspension.Facts {
-        Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
-              isPrivate: tab.isPrivate, playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id) || ExtensionDebugger.driven.contains(tab.id),
+        // Slides on another display, with another tab in the window.
+        let fullScreen: Bool = tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false
+        return Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
+              isPrivate: tab.isPrivate, playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id)
+                || ExtensionDebugger.driven.contains(tab.id) || tab.agentUse != nil || fullScreen,
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
-              loaded: tab.existingWeb?.url != nil, idle: now.timeIntervalSince(tab.lastActive))
+              loaded: tab.existingWeb?.url != nil,
+              idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet))
     }
 
     /// Asynchronous probes must use current ownership rather than the sweep snapshot.
@@ -142,8 +146,7 @@ import vane
         guard tab.existingWeb === web, web.url == pageURL,
               tab.readingDocumentGeneration == document, tab.lastActive == lastActive,
               tab.presentationOwner == owner, var fresh = currentFacts(tab, now: .now) else { return }
-        fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id)
-            || ExtensionDebugger.driven.contains(tab.id)
+        fresh.playing = fresh.playing || playing || tab.pictureInPicture
             || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
         fresh.hasInput = hasInput
         let currentLimit = underPressure ? 0 : idleLimit

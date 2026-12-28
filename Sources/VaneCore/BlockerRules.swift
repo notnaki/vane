@@ -100,10 +100,10 @@ extension BlockerRuleConverting {
     ///
     /// Also supports a conservative ASCII regex subset and exact network `$badfilter`.
     /// `##+js(…)` scriptlets go to `Scriptlets` (a page script, not a WebKit rule) and count
-    /// as rules when the library has them.
+    /// as rules when the library has them, as does a `:style(overflow: …)` that lets a page scroll.
     /// `domains#@#selector` takes its sites out of the `##selector` rules, in every source.
-    /// `$important` blocks come after the `@@` rules, and `@@||site^` with `$generichide`,
-    /// `$elemhide` or `$document` leaves that site's pages alone.
+    /// `$important` blocks are read as plain ones (see `importantRule`), and `@@||site^` with
+    /// `$generichide`, `$elemhide` or `$document` leaves that site's pages alone.
     /// Skipped and counted: other regex constructs, `#?#` / `#$#` cosmetic variants, a `#@#`
     /// for one subdomain of a site another rule names,
     /// unknown scriptlets, procedural selectors, aggregated resource exclusions,
@@ -167,7 +167,7 @@ extension BlockerRuleConverting {
         var report = BlockerReport()
         var scriptlets = Scriptlets.Table()
         var kept: [HidingException] = []
-        var important: [BlockRule] = [], openSites: [OpenPart: [String]] = [:], openCount = 0
+        var openSites: [OpenPart: [String]] = [:], openCount = 0
         func skip(_ line: String, _ number: Int, _ source: Int, _ reason: String) {
             report.skipped += 1
             report.reasonCounts[reason, default: 0] += 1
@@ -192,9 +192,7 @@ extension BlockerRuleConverting {
                 }
                 if conditionalDepth == 0, scriptlet == nil, let site = openSite(line) {
                     openSites[site.part, default: []].append("*" + site.host); openCount += 1
-                } else if conditionalDepth == 0, scriptlet == nil, let rule = importantRule(line) {
-                    important.append(rule)
-                } else if conditionalDepth == 0, scriptlet == nil, let rule = rule(for: line) {
+                } else if conditionalDepth == 0, scriptlet == nil, let rule = importantRule(line) ?? rule(for: line) {
                     rules.append(rule)
                 } else if conditionalDepth == 0, scriptlet == nil,
                           let exception = HidingException(line, hosts: { domainLists($0) }, number: index + 1, source: source + 1) {
@@ -226,7 +224,6 @@ extension BlockerRuleConverting {
             blocks += requests
         }
         var ordered = blocks + rules.filter { $0.isException }
-        ordered += important
         ordered += leaveOpen(.everything)
         ordered += siteExceptionRules(excludingHosts)
         let encoder = JSONEncoder()
@@ -249,7 +246,9 @@ extension BlockerRuleConverting {
         }
     }
 
-    /// `$important` is a block that `@@` rules do not undo, so it goes after them.
+    /// An `$important` block, as the plain block it also is. Lists use it to undo an `@@` that
+    /// keeps a site working, because the blocker they are for puts a harmless copy of the script
+    /// in its place. Nothing does that here, so the `@@` stands.
     private nonisolated static func importantRule(_ line: String) -> BlockRule? {
         guard mentions("important", in: line), !line.hasPrefix("@@"), !line.contains("#") else { return nil }
         let parts = networkParts(line)

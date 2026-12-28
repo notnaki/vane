@@ -169,6 +169,22 @@ final class FakeHIDTransport: HIDTransport, @unchecked Sendable {
         XCTAssertEqual(elsewhere, "0", "Another origin must not see this origin's device")
     }
 
+    func testAPageBackFromHistoryHearsItsDeviceLeaveAndReturn() async throws {
+        let tab = try await load("/hid")
+        _ = try await js(tab, connect + """
+            window.heard = [];
+            navigator.hid.addEventListener('disconnect', event => heard.push('gone ' + (event.device === device)));
+            navigator.hid.addEventListener('connect', async event => { await event.device.open(); heard.push('back ' + event.device.opened); });
+            return 'open';
+            """)
+        // What leaving the page and coming back does, whether or not WebKit would have kept it.
+        WebHID.endDocument(tabID: tab.id)
+        XCTAssertFalse(WebHID.hasOpenDevice(tabID: tab.id))
+        _ = try await js(tab, "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); return 'back';")
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("heard.join()") as? String == "gone true,back true" }
+        XCTAssertTrue(WebHID.hasOpenDevice(tabID: tab.id))
+    }
+
     func testACrossOriginFramePostingToTheBridgeIsRefused() async throws {
         let frame = try server.url("/frame", host: "localhost")
         server.pages["/frame"] = """

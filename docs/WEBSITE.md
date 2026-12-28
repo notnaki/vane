@@ -77,8 +77,7 @@ or testing every recipient's device.
 
 In a website checkout, run `node tests/site-metadata.test.cjs` for canonical URLs, the banner's
 actual PNG dimensions, required preview metadata, site identity, and sitemap
-links. The existing `node tests/galaxy.test.cjs` entry point runs this
-fixture with the other website regressions. `python3 tests/site-links.py` checks
+links. `python3 tests/site-links.py` checks
 local references and the sitemap. Check page anchors,
 responsive layouts, and successful public HTML/icon/image responses after
 deployment. The app branch no longer runs the website fixtures. Its CI change-scope and aggregate

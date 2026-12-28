@@ -99,6 +99,7 @@ import SQLite3
         await flow.scan()
         XCTAssertEqual(flow.selected?.passwords, 0)
         XCTAssertFalse(flow.selected?.sections.contains(.passwords) ?? true)
+        XCTAssertEqual(flow.issues.flatMap(\.profiles), ["Default"], "The review must say so before anything is imported")
         await flow.confirm()
         XCTAssertEqual(flow.phase, .complete, flow.status)
         XCTAssertTrue(flow.result.contains("1 Arc data file"), flow.result)

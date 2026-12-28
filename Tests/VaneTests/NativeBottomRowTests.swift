@@ -209,12 +209,16 @@ extension XCTestCase {
         XCTAssertTrue(store.spaceGesture.scrollingFooter === strip.scroll)
         XCTAssertGreaterThan(strip.content.frame.width, strip.bounds.width)
         store.switchTo(space: spaces[7])
-        settle()
-        RunLoop.current.run(until: Date().addingTimeInterval(Look.quickSeconds + 0.1))
-        guard let dot = strip.dots.first(where: { $0.space.id == spaces[7].id }) else { return XCTFail("No dot") }
-        let clip = strip.scroll.contentView.bounds
-        let limit = strip.content.frame.width - clip.width
-        XCTAssertEqual(clip.minX, min(limit, max(0, dot.slot.midX - clip.width / 2)), accuracy: 1)
+        /// Where the strip stands, and where that Space is in its middle.
+        func scrolled() -> (at: CGFloat, middle: CGFloat)? {
+            guard let dot = strip.dots.first(where: { $0.space.id == spaces[7].id }) else { return nil }
+            let clip = strip.scroll.contentView.bounds
+            return (clip.minX, min(strip.content.frame.width - clip.width, max(0, dot.slot.midX - clip.width / 2)))
+        }
+        settle { scrolled().map { $0.middle > 0 && abs($0.at - $0.middle) < 1 } ?? false }
+        guard let end = scrolled() else { return XCTFail("No dot") }
+        XCTAssertGreaterThan(end.middle, 0)
+        XCTAssertEqual(end.at, end.middle, accuracy: 1)
     }
 
     /// Only the controls take the pointer: the row's bare ground drags the window.

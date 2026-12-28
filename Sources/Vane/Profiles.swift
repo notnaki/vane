@@ -392,6 +392,16 @@ package struct Space: Identifiable, Codable, Equatable {
     private var profileListReadable = true
     package var iCloudPlaceholderCache: [String: Set<UUID>]?
     private var deletedProfileIDs = Set<UUID>()
+    /// Profiles with files here that the list read at launch does not name.
+    private var unlisted = Set<UUID>()
+    /// Set when the list was missing and made again beside an iCloud journal, until that has let go
+    /// of what it knew of the profiles (`ICloudController.prepareJournal`).
+    package static let madeAgain = "icloud.profilesMadeAgain"
+    /// Those the list says were deleted: cut short, a deletion leaves files, and they are not lost.
+    private var leftovers = Set<UUID>()
+    /// Lost from the list, not deleted: deleting a profile takes its files too. An older
+    /// profiles.json put back by hand leaves out the profiles made since.
+    package var lostProfiles: Set<UUID> { unlisted.subtracting(profiles.map(\.id)).subtracting(deletedProfileIDs) }
 
     /// The profile everything unqualified resolves to. Falls back to the first profile, so
     /// a stale or deleted selection can never leave the app with no profile at all.
@@ -420,10 +430,14 @@ package struct Space: Identifiable, Codable, Equatable {
         /// from before it would write; that version ignores the key and drops it on its
         /// next save, which is the fallback to each profile's own order.
         var spaceOrder: [UUID]?
+        /// See `leftovers`. Written with the list that no longer has them.
+        var deleted: [UUID]?
 
-        package init(profiles: [Profile], activeID: UUID, spaceOrder: [UUID]) {
+        package init(profiles: [Profile], activeID: UUID, spaceOrder: [UUID], deleted: Set<UUID> = []) {
             self.profiles = profiles; self.activeID = activeID
             self.spaceOrder = spaceOrder.isEmpty ? nil : spaceOrder
+            let gone = deleted.subtracting(profiles.map(\.id))
+            self.deleted = gone.isEmpty ? nil : Array(gone)
         }
         package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -431,6 +445,7 @@ package struct Space: Identifiable, Codable, Equatable {
             activeID = try values.decode(UUID.self, forKey: .activeID)
             // A damaged order must not make the profile list itself unreadable.
             spaceOrder = try? values.decodeIfPresent([UUID].self, forKey: .spaceOrder)
+            deleted = try? values.decodeIfPresent([UUID].self, forKey: .deleted)
         }
     }
 
@@ -438,10 +453,19 @@ package struct Space: Identifiable, Codable, Equatable {
         self.directory = directory
         self.sandboxed = sandboxed
         let file = directory.appendingPathComponent("profiles.json")
+        let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
         if let data = try? Data(contentsOf: file),
            let disk = try? JSONDecoder().decode(Disk.self, from: data),
            !disk.profiles.isEmpty {
             profiles = disk.profiles
+            let owners = Self.owners(of: names ?? [])
+            unlisted = owners.subtracting(disk.profiles.map(\.id))
+            leftovers = unlisted.intersection(disk.deleted ?? [])
+            unlisted.subtract(leftovers)
+            // The rest of a deletion that was cut short. A backup refuses files of no profile.
+            for name in names ?? [] where !Self.owners(of: [name]).isDisjoint(with: leftovers) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
             activeID = disk.profiles.contains { $0.id == disk.activeID } ? disk.activeID : disk.profiles[0].id
             spaceOrder = Self.validSpaceOrder(disk.spaceOrder ?? [])
         } else {
@@ -449,9 +473,14 @@ package struct Space: Identifiable, Codable, Equatable {
             activeID = Self.defaultID
             // An absent or unreadable directory is not evidence that the profile list
             // never existed. It may return during this process's lifetime; only an
-            // accessible directory with no such entry permits first-launch creation.
-            if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
-               !names.contains(file.lastPathComponent) {
+            // accessible directory with no such entry permits first-launch creation. Files of
+            // other profiles there say the list was lost: they stay, for iCloud or a backup.
+            if let names, !names.contains(file.lastPathComponent) {
+                unlisted = Self.owners(of: names)
+                // A new list's name and colour are no edit for other devices to take.
+                if !sandboxed, names.contains(ICloudJournal.file(in: directory).lastPathComponent) {
+                    UserDefaults.vane.set(true, forKey: Self.madeAgain)
+                }
                 persist()
             } else {
                 profileListReadable = false
@@ -465,8 +494,10 @@ package struct Space: Identifiable, Codable, Equatable {
         // completion into a null run loop and the app segfaults on launch. Hopping to the
         // main actor puts it after the run loop is up, which is also when the profile's
         // stores are least likely to be open.
-        if !sandboxed, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
-            let live = profiles.map(\.id)
+        // Not with a list that could not be read, nor a profile that still has files here: it
+        // would count as gone, and its logins cannot be put back.
+        if !sandboxed, profileListReadable, names != nil, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
+            let live: [UUID] = profiles.map(\.id) + Array(unlisted)
             // The sweep itself is in VaneProfiles (`ProfileStoreSweep`).
             Task { @MainActor in ProfilesHooks.sweepOrphanedDataStores(live) }
         }
@@ -503,7 +534,7 @@ package struct Space: Identifiable, Codable, Equatable {
     @discardableResult
     private func persist() -> Bool {
         hasUnsavedProfileChanges = true
-        return persist(Disk(profiles: profiles, activeID: activeID, spaceOrder: spaceOrder))
+        return persist(Disk(profiles: profiles, activeID: activeID, spaceOrder: spaceOrder, deleted: leftovers.union(deletedProfileIDs)))
     }
 
     /// Recapture the current list, including edits made since the first failure. Never
@@ -586,7 +617,8 @@ package struct Space: Identifiable, Codable, Equatable {
         // Its Spaces leave the global order in the same write that removes the profile.
         let gone = Set(spaces(for: id).map(\.id))
         let order = spaceOrder.filter { !gone.contains($0) }
-        guard persist(Disk(profiles: remaining, activeID: nextActiveID, spaceOrder: order), deleting: true) else { return false }
+        guard persist(Disk(profiles: remaining, activeID: nextActiveID, spaceOrder: order,
+                           deleted: leftovers.union(deletedProfileIDs).union([id])), deleting: true) else { return false }
         if order != spaceOrder { spaceOrder = order }
         deletedProfileIDs.insert(id)
         if !sandboxed { Store.retire(id) }
@@ -617,7 +649,8 @@ package struct Space: Identifiable, Codable, Equatable {
         // Its Spaces leave the global order in the same write that removes the profile.
         let gone = Set(spaces(for: id).map(\.id))
         let order = spaceOrder.filter { !gone.contains($0) }
-        guard persist(Disk(profiles: remaining, activeID: nextActiveID, spaceOrder: order), deleting: true) else { return false }
+        guard persist(Disk(profiles: remaining, activeID: nextActiveID, spaceOrder: order,
+                           deleted: leftovers.union(deletedProfileIDs).union([id])), deleting: true) else { return false }
         if order != spaceOrder { spaceOrder = order }
         deletedProfileIDs.insert(id)
         let faviconRetirement = sandboxed ? nil : Favicons.forget(id, retiring: true)
@@ -695,6 +728,17 @@ package struct Space: Identifiable, Codable, Equatable {
 
     package nonisolated static func suffix(_ id: UUID) -> String {
         id == defaultID ? "" : "-" + id.uuidString.lowercased()
+    }
+
+    /// The profiles other than the default one whose files are among `names`, a data folder's.
+    package nonisolated static func owners(of names: [String]) -> Set<UUID> {
+        let bases: Set<String> = ["vane", "session", "spaces", "spacestate", "favicons", "downloads", "downloads-resume", "easels", "space-templates"]
+        return Set(names.compactMap { name -> UUID? in
+            let stem = name.prefix { $0 != "." }
+            guard let id = UUID(uuidString: String(stem.suffix(36))), id != defaultID, id != Profile.incognito.id,
+                  stem.dropLast(36).last == "-", bases.contains(String(stem.dropLast(37))) else { return nil }
+            return id
+        })
     }
 
     package nonisolated static func dbURL(for id: UUID, in dir: URL) -> URL {
@@ -870,9 +914,8 @@ package struct Space: Identifiable, Codable, Equatable {
             // iCloud would take the Spaces missing from the list written below for deletions, and
             // remove them from every device for good. This says they are only lost here, and
             // iCloud's copies come back.
-            let marker = ICloudJournal.lostSpacesMarker(in: directory)
-            let lost = ((try? Data(contentsOf: marker)) ?? Data()) + Data((profileID.uuidString + "\n").utf8)
-            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)), !SnapshotPersistence.write(lost, to: marker) {
+            do { try ICloudJournal.markLost([profileID: ICloudJournal.inSpaces], in: directory) }
+            catch {
                 reportSaveFailure(target, message: "The saved Spaces couldn’t be read, so they were left untouched. Check storage and folder access.")
                 return false
             }
@@ -1083,7 +1126,7 @@ extension ProfileManager {
 
     /// Writes a reconciled list, then publishes it. False when profiles.json was not written.
     package func publishICloudProfiles(_ next: [Profile]) -> Bool {
-        guard persist(Disk(profiles: next, activeID: activeID, spaceOrder: spaceOrder)) else { return false }
+        guard persist(Disk(profiles: next, activeID: activeID, spaceOrder: spaceOrder, deleted: leftovers.union(deletedProfileIDs))) else { return false }
         profiles = next
         return true
     }

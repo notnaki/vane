@@ -84,6 +84,7 @@ extension Crash {
         write = { true }
         out.append(("a failed autosave does not consume the retry interval",
                     autosave(now: t0.addingTimeInterval(interval))))
+        out.append(("a clock set back does not stop the autosaves", autosave(now: t0)))
         markClean()
         out.append(("a successful retry can mark the session clean", !markerExists()))
 

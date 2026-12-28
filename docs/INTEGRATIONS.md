@@ -162,7 +162,8 @@ unsupported rules and your exceptions. Choices made in private windows aren't sa
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
 party options, domain restrictions, CSS element hiding and its `#@#` exceptions, `$match-case`,
 `$badfilter` and simple regular expressions. Rules it can't represent are skipped and listed under
-**Unsupported Rules…**, never approximated.
+**Unsupported Rules…**, never approximated. One exception: an `$important` block counts as
+an ordinary one, so an `@@` exception can still win over it.
 
 uBlock Origin scriptlets (`example.com##+js(…)`) run in each matching page and frame
 before the page's own scripts. Supported: `set-constant`, `json-prune`,
@@ -489,8 +490,8 @@ The extension's tabs sit next to Elements and Console.
   or banner unless the site sets `renotify` or you had cleared it. A closed tab's notifications are removed. Icons are best effort;
   notification actions, images and badges aren't shown, and macOS decides how long a
   notification stays (`requireInteraction` does nothing). Like other browsers, Vane doesn't
-  limit how many notifications an allowed site shows. Private windows' notifications are
-  removed when Vane quits, and any left from an earlier run are removed at launch.
+  limit how many notifications an allowed site shows. Sites in private
+  windows can't show any, and any left from an earlier run are removed at launch.
   Extension notifications are text only (no icons or images) and reach only the background
   worker, which keeps running while they're showing and is started for a click if it was
   stopped. A worker that's running but had nothing showing itself (the notification came

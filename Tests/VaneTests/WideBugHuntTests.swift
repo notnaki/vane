@@ -103,14 +103,14 @@ import VaneCore
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let manager = ProfileManager(directory: dir, sandboxed: true)
-        let pid = manager.profiles[0].id, marker = ICloudJournal.lostSpacesMarker(in: dir)
+        let pid = manager.profiles[0].id, marker = ICloudJournal.lostMarker(in: dir)
         try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
         XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "iCloud was never on")
         try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
         try Data("{}".utf8).write(to: ICloudJournal.file(in: dir))
         XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
-        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), pid.uuidString + "\n")
+        XCTAssertEqual(try ICloudJournal.lost(in: dir), [pid: ICloudJournal.inSpaces])
     }
 
     /// Two Spaces, a pinned page and a Today page in the first, and the adapter the app uses.
@@ -231,6 +231,19 @@ import VaneCore
         XCTAssertTrue(kept.tabs[1].existingWeb === web)
         XCTAssertEqual(kept.todayShape.tabs, kept.tabs.map(\.id.uuidString))
         XCTAssertEqual(kept.fingerprint, store.fingerprint(of: spaces[0].id), "its pages are still the Space's")
+    }
+
+    /// An opener in a folder keeps the new row out of it, and ⌘1 counts what is drawn first.
+    func testAPopupFromAHiddenSpacesFolderCountsWhereItIsDrawn() throws {
+        let (store, opener, spaces) = try hidden()
+        let folder = Folder(name: "Calls")
+        store.stashes[spaces[0].id]?.todayShape = Pins(entries: [
+            Pins.Entry(row: .folder(folder)),
+            Pins.Entry(row: .tab(opener.id.uuidString), parent: folder.id)])
+        let web = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: opener.id)
+        let kept = try XCTUnwrap(store.stashes[spaces[0].id])
+        XCTAssertTrue(kept.tabs.first?.existingWeb === web)
+        XCTAssertEqual(kept.todayShape.tabs, kept.tabs.map(\.id.uuidString))
     }
 
     /// With a second window showing that Space, the new tab was dropped at its next change.

@@ -1,9 +1,9 @@
 # Crash and session recovery
 
 Vane saves regular windows on clean quit, on window close, and every 30 seconds
-while running. A successful write publishes a complete file atomically. Force Quit,
-SIGKILL, SIGTERM, logout termination, and a native crash leave the same dirty
-marker; Vane cannot distinguish their causes.
+while running if something changed. A successful write publishes a complete file atomically. Force Quit,
+SIGKILL, SIGTERM, and a native crash leave the same dirty marker; Vane cannot
+distinguish their causes. An ordinary logout or shutdown is a clean quit.
 
 After an unclean exit, **Continue where I left off** restores saved windows and
 loads the selected pages. **Ask me** offers the same recovery. **Start fresh** skips
@@ -33,6 +33,11 @@ preferences/WebKit identities.
   intact. A damaged or unsupported primary is copied to a unique
   `.json.damaged-<UUID>` sibling before replacement; failure to preserve it stops
   the write. Unreadable originals are never replaced.
+- `profiles.json` that can't be read is never replaced: Vane opens the default profile, says
+  the list needs recovery, and removes and syncs nothing of the others. With the list
+  missing, or an older one put back, the profiles it leaves out keep their files and website
+  data; iCloud, if on, puts them on the list again, and so does **Restore Backup…**. The files
+  of a profile deletion that was cut short go at the next launch.
 - Space interaction-state sidecars use the same previous-generation and damaged
   original protection. Pages recovered from a sidecar fallback discard opaque state
   and load when shown.
