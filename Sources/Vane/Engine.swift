@@ -1429,6 +1429,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// Nil until the first document arrives, however long ago its address was asked for.
     var extensionURL: URL? { existingWeb != nil && committedURL == nil ? nil : currentURL }
     package private(set) var extensionMovedInDocument = false
+    /// How the page on its way, or here, came about: `webNavigation`'s `transitionType`.
+    package private(set) var extensionArrival = WKNavigationType.other
     /// Up for a moment after each: WebKit reads whether a tab is loading 25 ms after it is
     /// told so, and by then a fast page, or a move within one, is done.
     private(set) var extensionCommitting: Task<Void, Never>?
@@ -3242,6 +3244,8 @@ package struct TitleReveal: Equatable, Sendable {
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
+                // A sleeping tab's page comes back as Chrome's does: by a reload.
+                extensionArrival = stillWaking ? .reload : navigationAction.navigationType
                 allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction),
                                            link: navigationAction.navigationType == .linkActivated
                                                && !Self.sameDocument(navigationAction, from: committedURL))

@@ -1120,6 +1120,33 @@ import vane
                 define(navigation, 'onHistoryStateUpdated', changes(history));
                 define(navigation, 'onReferenceFragmentUpdated', changes(fragments));
               }
+              // WebKit leaves out how the page came about, and lets go of a tab's badge on every load:
+              // an extension that gives it back after a reload waits for `transitionType`. Asked as the
+              // page sets off, since `onCommitted` cannot wait: extensions clear the last page's state
+              // there, before the new page's script speaks.
+              // ponytail: a page that commits before the answer counts as a link, as one typed always does.
+              if (!safari && declared.has('webNavigation') && navigation?.onCommitted && navigation.onBeforeNavigate) {
+                const target = navigation.onCommitted, transitions = new Map(), listeners = new WeakMap();
+                owners.push(target, navigation.onBeforeNavigate);
+                let asking = false;
+                const setsOff = ({tabId, frameId}) => {
+                  if (frameId !== 0) return;
+                  transitions.delete(tabId);
+                  ask('tabs.transition', {}, tabId).then(how => transitions.set(tabId, how)).catch(() => {});
+                };
+                for (const key of ['addListener', 'removeListener', 'hasListener']) {
+                  const call = target[key].bind(target);
+                  Object.defineProperty(target, key, {configurable: true, value: (listener, ...args) => {
+                    if (key === 'addListener' && typeof listener === 'function' && !listeners.has(listener)) {
+                      if (!asking) navigation.onBeforeNavigate.addListener(setsOff);
+                      asking = true;
+                      listeners.set(listener, details => listener({transitionType: details.frameId === 0 ? 'link' : 'auto_subframe', transitionQualifiers: [],
+                                                                   ...(details.frameId === 0 ? transitions.get(details.tabId) : {}), ...details}));
+                    }
+                    return call(listeners.get(listener) ?? listener, ...args);
+                  }});
+                }
+              }
               if (navigation) define(navigation, 'onTabReplaced', event());
               // WebKit refuses a whole listener filter over one ws:// or wss:// pattern, which
               // Chrome accepts. Drop those patterns and keep the rest of the listener.

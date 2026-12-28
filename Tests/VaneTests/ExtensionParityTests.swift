@@ -213,6 +213,21 @@ import XCTest
             """, in: page)
         XCTAssertEqual(answers, #"["Could not establish connection. Receiving end does not exist.","undefined","ping pong","12 trackers on example.com",true,true,true,1.5,1]"#)
 
+        // A reload takes the tab's badge with it, and says so for the extension to put it back.
+        _ = try await run("""
+            globalThis.arrivals = [];
+            chrome.webNavigation.onCommitted.addListener(details => arrivals.push(details.transitionType));
+            chrome.webNavigation.onBeforeNavigate.addListener(() => arrivals.push('before'));
+            """, in: page)
+        server.heldPaths.insert("/other")
+        tab.reload()
+        try await wait("a reload to set off") { try await self.run("return String(arrivals.length)", in: page) == "1" }
+        _ = try await run("await chrome.notifications.getPermissionLevel();", in: page)   // answered after what was asked before it
+        server.heldPaths.remove("/other")
+        try await wait("the reload") { try await self.run("return String(arrivals.length)", in: page) == "2" }
+        let arrivals = try await run("return arrivals.join()", in: page)
+        XCTAssertEqual(arrivals, "before,reload")
+
         func command(_ flags: NSEvent.ModifierFlags, _ typed: String, _ code: UInt16) throws -> String? {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                                                        characters: typed, charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
