@@ -1174,6 +1174,9 @@ import VaneCore
                 let previous = activeTabs[key].flatMap { tabShims[$0] }
                 activeTabs[key] = current?.id
                 if let current { controller.didActivateTab(adapter(for: current, in: store), previousActiveTab: previous) }
+                // As in Chrome, another tab in front closes the popup that was over the last one.
+                for presentation in Array(actionWindows.values)
+                    where presentation.parentStore === store && presentation.parentTab !== current { presentation.close() }
             }
             var selected = store.selection.ids
             if selected.isEmpty, let current { selected.insert(current.id) }

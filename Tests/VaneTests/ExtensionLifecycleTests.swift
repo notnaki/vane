@@ -148,6 +148,22 @@ import XCTest
         }
     }
 
+    func testAnActionPopupClosesWhenAnotherTabComesForward() async throws {
+        let (host, context, _) = try await fixture()
+        let store = browser(), tab = store.newBlankTab()
+        host.sync()
+        let popup = ExtensionWindowPresentation(web: WKWebView(), context: context, action: try XCTUnwrap(context.action(for: nil)),
+                                                parentStore: store, parentTab: tab, title: "Test") { _ in }
+        host.actionWindows[ExtensionHost.ActionKey(context, tab)] = popup
+        defer { popup.close(); host.actionWindows.removeAll() }
+        _ = store.newBlankTab(focus: false)
+        host.sync()
+        XCTAssertFalse(popup.isClosed, "a tab opened behind it leaves it")
+        _ = store.newBlankTab()
+        host.sync()
+        XCTAssertTrue(popup.isClosed)
+    }
+
     /// Runs `change`, lets its events arrive, and returns them.
     private func events(_ web: WKWebView, _ host: ExtensionHost, after change: () -> Void) async throws -> [[String: Any]] {
         /// Until events have come (at most 10 s), then until they stop.
