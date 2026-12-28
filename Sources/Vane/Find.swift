@@ -54,6 +54,8 @@ import WebKit
     /// happened to land last — "1 of 2", from the "b" nobody meant to search for. Every run
     /// takes a ticket, and a run whose ticket has been superseded writes nothing.
     private var generation = 0
+    /// A search has moved the page's selection since the last `clearHighlight`.
+    private var searched = false
     private let counter = FindMatchCounter()
 
     // MARK: Sessions
@@ -207,6 +209,7 @@ import WebKit
                 && tab.readingDocumentGeneration == document
         }
         guard current() else { return false }
+        searched = true
         let hit = await tab.find(text, forward: forward)
         guard current() else { return false }
         guard hit else {
@@ -267,6 +270,10 @@ import WebKit
         missed = nil
         count = 0
         index = 0
+        // Nothing searched for has marked nothing: what is selected there is the user's own, and
+        // without its caret an editor such as Gmail's takes no more typing.
+        guard searched else { return }
+        searched = false
         guard let web = tab?.existingWeb else { return }
         let hideFindUI = NSSelectorFromString("_hideFindUI")
         if web.responds(to: hideFindUI) { web.perform(hideFindUI) }

@@ -60,6 +60,28 @@ import XCTest
         }
     }
 
+    /// ⌘F and Escape with nothing typed leave the caret in the message being written.
+    func testClosingFindBeforeASearchKeepsTheSelection() async throws {
+        TestEnvironment.prepare()
+        let store = TabStore(isPrivate: true, profileID: UUID())
+        defer { TabStore.all.removeAll { $0 === store }; SharedTabs.release(store.tabs) }
+        let tab = store.newBlankTab(focus: true), web = tab.web, find = Find()
+        web.loadSimulatedRequest(URLRequest(url: URL(string: "https://find.test/")!),
+                                 responseHTML: "<meta charset=utf-8><body id=ready><p>apple</p>")
+        try await compatibilityWait {
+            try await web.evaluateJavaScript("document.readyState === 'complete' && !!document.getElementById('ready')") as? Bool == true
+        }
+        let selected = "String(getSelection()).trim()"
+        _ = try await web.evaluateJavaScript("getSelection().selectAllChildren(document.body); 1")
+        find.clearHighlight(in: tab)
+        let kept = try await web.evaluateJavaScript(selected) as? String
+        XCTAssertEqual(kept, "apple")
+        await find.run("apple", in: tab, fresh: true)
+        find.clearHighlight(in: tab)
+        let cleared = try await web.evaluateJavaScript(selected) as? String
+        XCTAssertEqual(cleared, "")
+    }
+
     func testPositionTrustsWebKitsTotal() {
         func at(_ measured: (Int, Int)?, _ total: Int?, fresh: Bool = false) -> [Int] {
             let p = Find.position(measured: measured.map { (count: $0.0, index: $0.1) }, total: total,
