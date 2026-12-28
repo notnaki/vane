@@ -61,6 +61,25 @@ import XCTest
         XCTAssertFalse(view.validateMenuItem(stop), "Nothing is being spoken")
     }
 
+    /// ⌘Z in one page took back what had been typed in another tab of the window, out of sight.
+    func testUndoStaysInItsOwnPage() async throws {
+        let (left, _, _) = fixture(), (shown, _, _) = fixture()
+        // Never ordered in; the pages only have to share it.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless,
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let undo = NSMenuItem(title: "", action: NSSelectorFromString("undo:"), keyEquivalent: "")
+        for page in [left, shown] { window.contentView?.addSubview(page) }
+        _ = left.loadHTMLString("<textarea id=t></textarea>", baseURL: nil)
+        try await compatibilityWait {
+            (try? await left.evaluateJavaScript("t.focus(); document.execCommand('insertText', false, 'draft')")) as? Bool == true
+        }
+        try await compatibilityWait { left.validateMenuItem(undo) }
+        XCTAssertFalse(shown.validateMenuItem(undo), "Nothing was typed in this one")
+        left.undo(nil)
+        try await compatibilityWait { (try? await left.evaluateJavaScript("t.value")) as? String == "" }
+    }
+
     /// WebKit's own item searches in Safari; Vane's hands the selected text to `searchText`.
     func testSearchItemSearchesTheSelectionInVane() async throws {
         let (view, menu, event) = fixture()

@@ -355,7 +355,17 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         }
     }
 
+    /// This page's own. A view has its window's otherwise, one for every tab in it, and ⌘Z in one
+    /// page took back what had been typed in another, out of sight.
+    private let edits = UndoManager()
+    package override var undoManager: UndoManager? { edits }
+    /// `NSWindow` answers these two otherwise, and with its own.
+    @objc func undo(_ sender: Any?) { edits.undo() }
+    @objc func redo(_ sender: Any?) { edits.redo() }
+
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(undo(_:)) { item.title = edits.undoMenuItemTitle; return edits.canUndo }
+        if item.action == #selector(redo(_:)) { item.title = edits.redoMenuItemTitle; return edits.canRedo }
         if item.action == #selector(saveLinkAs(_:)) {
             // `saveLinkAs` refuses file: links (a local page linking a local file).
             return saveLink != nil && ((item.representedObject as? [String: Any])?["url"] as? URL)?.isFileURL != true
