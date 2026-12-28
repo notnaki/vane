@@ -215,6 +215,8 @@ final class FileSystemAccessDiskTests: XCTestCase {
         XCTAssertEqual(webloc.contentTypes, [.data], "the MIME type stays; the .webloc type goes")
         let js = try FileSystemAccess.PickRequest(type: "save", options: ["types": [["text/javascript": [".js", ".mjs"]]]])
         XCTAssertFalse(js.contentTypes.isEmpty, "ordinary script types stay")
+        let notes = try FileSystemAccess.PickRequest(type: "save", options: ["types": [["text/plain": [".md"]]]])
+        XCTAssertEqual(notes.contentTypes, [UTType(filenameExtension: "md")!, .plainText], "a name typed without an extension gets the site's own")
         let open = try FileSystemAccess.PickRequest(type: "open", options: ["types": [["application/octet-stream": [".webloc"]]]])
         XCTAssertTrue(open.contentTypes.contains(UTType(filenameExtension: "webloc")!), "an open picker may still filter to them")
     }

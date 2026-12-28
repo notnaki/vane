@@ -302,12 +302,10 @@ import vane
       const typesOf = list => {
         if (list === undefined) return [];
         if (!list || typeof list[Symbol.iterator] !== 'function') throw new TypeError('types must be a sequence.');
-        return Array.from(list, t => {
-          const accept = {};
-          if (t && t.accept && typeof t.accept === 'object') {
-            for (const [mime, ext] of Object.entries(t.accept)) accept[mime] = typeof ext === 'string' ? [ext] : Array.from(ext, String);
-          }
-          return accept;
+        // One entry each, so the page's order survives the trip: see PickRequest.
+        return Array.from(list).flatMap(t => {
+          const accept = Object.entries(t && t.accept && typeof t.accept === 'object' ? t.accept : {});
+          return accept.length ? accept.map(([mime, ext]) => ({ [mime]: typeof ext === 'string' ? [ext] : Array.from(ext, String) })) : [{}];
         });
       };
       const picker = type => async function (options) {
@@ -833,19 +831,20 @@ import vane
                     let parts = mime.split(separator: "/", omittingEmptySubsequences: false)
                     let token = { (s: Substring) in !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "!#$&^_.+-*".contains($0)) } }
                     guard parts.count == 2, token(parts[0]), token(parts[1]) else { throw .type("Invalid type: \(mime)") }
-                    if parts[1] == "*" {
-                        if let wild = ["image": UTType.image, "audio": .audio, "video": .movie, "text": .text][String(parts[0])] {
-                            contentTypes.append(wild)
-                        }
-                    } else if let type = UTType(mimeType: mime), !type.isDynamic {
-                        contentTypes.append(type)
-                    }
                     for ext in extensions as? [String] ?? [] {
                         guard ext.hasPrefix(".") else { throw .type("Extension '\(ext)' must start with '.'.") }
                         guard ext.count <= 17, !ext.hasSuffix("."),
                               ext.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == ".") })
                         else { throw .type("Extension '\(ext)' contains invalid characters.") }
                         if let type = UTType(filenameExtension: String(ext.dropFirst())) { contentTypes.append(type) }
+                    }
+                    // After the extensions the site named: a save panel puts the first type's on a name typed without one.
+                    if parts[1] == "*" {
+                        if let wild = ["image": UTType.image, "audio": .audio, "video": .movie, "text": .text][String(parts[0])] {
+                            contentTypes.append(wild)
+                        }
+                    } else if let type = UTType(mimeType: mime), !type.isDynamic {
+                        contentTypes.append(type)
                     }
                 }
             }
