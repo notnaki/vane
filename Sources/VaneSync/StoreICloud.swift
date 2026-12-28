@@ -103,7 +103,7 @@ extension StoreConnection {
                 guard run("UPDATE \(aliasTable) SET deleted=1 WHERE alias=?", [item.id]) else { throw CocoaError(.fileWriteUnknown) }
                 return
             }
-            if let canonical { item.id = canonical }
+            if let canonical, !ICloudApplyContext.deletedIDs.contains(canonical) { item.id = canonical }
         }
         if !deleting, !item.id.hasPrefix("folder:") {
             let table = item.category == .bookmarks ? "bookmarks" : "visits"
@@ -150,6 +150,15 @@ extension StoreConnection {
                 item.fields = current.merging(ICloudApplyContext.reconcile(source, current: current).fields) { _, incoming in incoming }
                 let name = try value("name", String.self)
                 let position = try value("position", Int.self)
+                // Deleted elsewhere, and another made with or given its name: the old one steps aside
+                // until this apply deletes it. As one, the new folder would go with it, and every
+                // bookmark in it be unfiled on every Mac.
+                var namesake: String?
+                guard run("SELECT id FROM bookmark_folders WHERE name = ? COLLATE NOCASE AND id <> ?", [name, id], { namesake = self.text($0, 0) }) else { throw CocoaError(.fileReadCorruptFile) }
+                if let namesake, ICloudApplyContext.deletedIDs.contains("folder:" + namesake) {
+                    guard run("UPDATE bookmark_folders SET name = name || ' ' || id WHERE id = ?", [namesake]) else { throw CocoaError(.fileWriteUnknown) }
+                    folderAliases[id] = nil
+                }
                 // Existing same-name folders retain the deterministic surviving identity.
                 ok = run("INSERT INTO bookmark_folders(id,name,position,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,position=excluded.position", [id, name, position, Date.now.timeIntervalSince1970])
                     || mergeICloudBookmarkFolder(named: name, id: id)
@@ -176,6 +185,11 @@ extension StoreConnection {
             if item.category == .bookmarks {
                 var collision: String?
                 guard self.run("SELECT sync_id FROM bookmarks WHERE url = ?", [url], { collision = self.text($0, 0) }) else { return false }
+                if let old = collision, old != item.id, ICloudApplyContext.deletedIDs.contains(old) {
+                    // Deleted elsewhere and bookmarked again: not a duplicate, which would go with it.
+                    guard self.run("DELETE FROM bookmarks WHERE sync_id = ?", [old]) else { return false }
+                    collision = nil
+                }
                 if let collision, !collision.isEmpty {
                     let surviving = min(collision, item.id)
                     for alias in Set([collision, item.id, source.id]) {

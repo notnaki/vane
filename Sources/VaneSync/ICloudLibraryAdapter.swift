@@ -541,6 +541,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
         }
         folderPlaces = [:]
+        let deletedIDs = Set(deleted.map(\.id))
         let ordered = Self.parentsFirst(admitted.sorted {
             if priority($0) != priority($1) { return priority($0) < priority($1) }
             let left = $0.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
@@ -600,7 +601,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     // Every sync applies every record; one this Mac already holds exactly would be
                     // a database transaction that changes nothing.
                     if ICloudApplyContext.baseline[item.key] == item { continue }
-                    try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                    try await ICloudApplyContext.$deletedIDs.withValue(deletedIDs) {
+                        try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                    }
                 case .favourites:
                     try applyFavourite(item, deleting: false)
                 case .pinnedTabs, .sidebarFolders:

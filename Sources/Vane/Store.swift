@@ -1393,7 +1393,10 @@ package final class StoreConnection {
         }
         var taken = false
         guard run("SELECT 1 FROM bookmark_folders WHERE id = ?", [id], { _ in taken = true }) else { return false }
-        if taken || existing.id <= id { return ensureBookmarkFolder(named: name, id: id) }
+        // Both are here, and one was given the other's name elsewhere: still two folders, each
+        // with its own bookmarks.
+        if taken { return true }
+        if existing.id <= id { return ensureBookmarkFolder(named: name, id: id) }
         guard run("UPDATE bookmark_folders SET id = ? WHERE id = ?", [id, existing.id]),
               run("UPDATE bookmarks SET folder_id = ? WHERE folder_id = ?", [id, existing.id]) else { return false }
         for (alias, owner) in folderAliases where owner == existing.id { folderAliases[alias] = id }

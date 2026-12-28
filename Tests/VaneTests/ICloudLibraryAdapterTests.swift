@@ -77,6 +77,48 @@ import VaneCore
         XCTAssertTrue(store.managedBookmarks().isEmpty, "Retired duplicate aliases cannot resurrect a deleted bookmark")
     }
 
+    /// The other Mac was off: the deletion and what replaced it arrive in one sync.
+    func testABookmarkAndAFolderMadeAgainElsewhereReplaceTheDeletedOnes() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+        func page(_ id: String, _ path: String, in folder: String?) throws -> ICloudItem {
+            ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                "url": try JSONEncoder().encode("https://again.example/\(path)"), "title": try JSONEncoder().encode(path),
+                "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page"),
+                "folderID": try JSONEncoder().encode(folder)])
+        }
+        func folder(_ id: String, _ name: String) throws -> ICloudItem {
+            ICloudItem(category: .bookmarks, id: "folder:" + id, profileID: pid, parentID: nil, fields: [
+                "name": try JSONEncoder().encode(name), "position": try JSONEncoder().encode(0), "kind": try JSONEncoder().encode("folder")])
+        }
+        func sync(_ items: [ICloudItem], deleted: [ICloudItem]) async throws -> [ICloudItem] {
+            let baseline = Dictionary(try await adapter.capture([.bookmarks]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            try await ICloudApplyContext.$baseline.withValue(baseline) {
+                try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+                    try await adapter.apply(items, deleted: deleted, enabled: [.bookmarks])
+                }
+            }
+            return try await adapter.capture([.bookmarks])
+        }
+        // Whichever identity is the smaller one.
+        for (old, new) in [("A", "B"), ("D", "C")] {
+            let kept = "kept" + old, loose = "loose" + old
+            let was = try [folder(old, "Work"), page(old, "page", in: old), page(kept, kept, in: old), page(loose, loose, in: old)]
+            _ = try await sync(was, deleted: [])
+            let now = try [folder(new, "Work"), page(new, "page", in: new), page(kept, kept, in: new), page(loose, loose, in: nil)]
+            let after = try await sync(now, deleted: [was[0], was[1]])
+            XCTAssertEqual(store.bookmarkFolders().map(\.id), [new])
+            XCTAssertEqual(Set(after.filter { item in now.contains { $0.key == item.key } }.map(\.key)), Set(now.map(\.key)))
+            for item in now { XCTAssertEqual(after.first { $0.key == item.key }?.fields["folderID"], item.fields["folderID"], item.id) }
+            _ = try await sync([], deleted: now)
+        }
+        // Renamed to the name of a folder deleted with it.
+        _ = try await sync([folder("E", "Work"), folder("F", "Work 2")], deleted: [])
+        _ = try await sync([folder("F", "Work")], deleted: [folder("E", "Work")])
+        XCTAssertEqual(store.bookmarkFolders().map(\.name), ["Work"])
+        XCTAssertEqual(store.bookmarkFolders().map(\.id), ["F"])
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id
