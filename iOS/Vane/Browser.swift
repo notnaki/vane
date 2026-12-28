@@ -983,6 +983,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func forget(_ visit: Visit) {
         history.removeAll { $0.url == visit.url }
         saveHistory()
+        forgetClosed([visit.url])
+    }
+    /// Closed tabs are history too (`clearHistory`): Reopen Closed Tab has none on a deleted page.
+    private func forgetClosed(_ pages: Set<URL>) {
+        closed.removeAll { pages.contains($0.saved.url.withoutSignIn ?? $0.saved.url) }
     }
 
     /// Takes out visits made here that another device deleted, or cleared with its history.
@@ -991,6 +996,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // Not to the second: a version before this one dated them when they were published, a moment later.
         history.removeAll { visit in times[visit.url]?.contains { abs($0.at.timeIntervalSince(visit.at)) < 15 } == true }
         saveHistory()
+        forgetClosed(Set(times.keys).subtracting(history.map(\.url)))
     }
 
     /// The tab on screen becomes the favourite's or pin's own, so tapping that link returns to it.

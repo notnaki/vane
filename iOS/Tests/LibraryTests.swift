@@ -189,7 +189,9 @@ import WebKit
         try await library.apply([], deleted: [item], enabled: library.categories)
         XCTAssertFalse(browser.history.contains(deleted))
         XCTAssertTrue(browser.history.contains(kept))
+        XCTAssertEqual(browser.closed.map(\.saved.url), [kept.url], "a deleted page is no closed tab to reopen")
         browser.forget(kept)
+        XCTAssertTrue(browser.closed.isEmpty)
         library.clearSyncedHistory()
     }
 
