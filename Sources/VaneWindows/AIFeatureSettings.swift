@@ -13,6 +13,8 @@ struct AIFeatureSettings: View {
 
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
     @State private var blocked: Set<AIFeature> = []
+    /// Apple Intelligence is turned on in System Settings, or finishes downloading, while this window waits.
+    @Environment(\.controlActiveState) private var activeState
 
     private func unavailable(_ feature: AIFeature) -> Bool {
         !enabled || blocked.contains(feature)
@@ -44,6 +46,7 @@ struct AIFeatureSettings: View {
         }
         .onAppear { refreshBlocked() }
         .onChange(of: revision) { refreshBlocked() }
+        .onChange(of: activeState) { if activeState == .key { refreshBlocked() } }
     }
 }
 

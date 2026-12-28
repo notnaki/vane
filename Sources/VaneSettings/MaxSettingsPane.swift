@@ -20,6 +20,8 @@ struct MaxPane: View {
     @State private var showsConnections = false
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
     @State private var blocked: Set<AIFeature> = []
+    /// Apple Intelligence is turned on in System Settings, or finishes downloading, while this window waits.
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,6 +114,7 @@ struct MaxPane: View {
         }
         .onAppear { refreshBlocked() }
         .onChange(of: revision) { refreshBlocked() }
+        .onChange(of: activeState) { if activeState == .key { refreshBlocked() } }
     }
 
     private func unavailable(_ feature: AIFeature) -> Bool {

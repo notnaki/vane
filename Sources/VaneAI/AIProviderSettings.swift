@@ -10,6 +10,8 @@ struct AIProviderSettings: View {
     @State private var feedback = ""
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
     @State private var reasons: [AIFeature: String] = [:]
+    /// Apple Intelligence is turned on in System Settings, or finishes downloading, while this window waits.
+    @Environment(\.controlActiveState) private var activeState
     private var animation: Animation? { reduceMotion || Motion.reduced ? nil : Look.quick }
 
     var body: some View {
@@ -89,6 +91,7 @@ struct AIProviderSettings: View {
         .tint(.primary)
         .onAppear { reload() }
         .onChange(of: revision) { reload() }
+        .onChange(of: activeState) { if activeState == .key { reload() } }
         .animation(animation, value: state.connections.map(\.id))
         .animation(animation, value: selected)
     }
