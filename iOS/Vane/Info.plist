@@ -75,7 +75,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Vane uses the camera to scan QR codes, and when a website you're visiting asks to use it.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Websites can use Face ID to sign you in with a passkey.</string>
+	<string>Vane uses Face ID to open the folders you lock, and websites can use it to sign you in with a passkey.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>A website you're visiting wants to know your location.</string>
 	<key>NSMicrophoneUsageDescription</key>

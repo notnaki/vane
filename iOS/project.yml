@@ -103,7 +103,7 @@ targets:
         NSMicrophoneUsageDescription: A website you're visiting wants to use your microphone.
         NSLocationWhenInUseUsageDescription: A website you're visiting wants to know your location.
         NSPhotoLibraryAddUsageDescription: Vane saves images you choose to your photo library.
-        NSFaceIDUsageDescription: Websites can use Face ID to sign you in with a passkey.
+        NSFaceIDUsageDescription: Vane uses Face ID to open the folders you lock, and websites can use it to sign you in with a passkey.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.notnaki.vane.iphone
