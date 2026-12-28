@@ -166,6 +166,20 @@ import XCTest
         XCTAssertNil(tab.failedForm)
     }
 
+    /// A typed name whose server is down on both: Try Again asked http ever after.
+    func testATypedNameThatFailsOnHTTPAsWellIsTriedAgainOnHTTPS() async throws {
+        let suite = "vane.plain-try-tests.\(UUID())", original = HTTPSOnly.defaults
+        HTTPSOnly.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { HTTPSOnly.defaults = original; UserDefaults.dropScratchSuite(suite) }
+        HTTPSOnly.enabled = false
+        let typed = try XCTUnwrap(URL(string: "https://127.0.0.1:2/")), http = try XCTUnwrap(URL(string: "http://127.0.0.1:2/"))
+        try await load("/one")
+        tab.show(URLError(.cannotConnectToHost), in: tab.web, requested: typed, typed: true)
+        XCTAssertEqual(tab.web.url, http)
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading }
+        XCTAssertEqual(tab.web.url, typed)
+    }
+
     /// Under memory pressure WebKit stops a site's service worker as soon as its last page
     /// goes, which a cross-site redirect does mid-load: the load fails with an error that
     /// names no URL. That left a blank tab with an empty address and nothing to reload.

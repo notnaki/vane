@@ -1544,6 +1544,8 @@ package struct TitleReveal: Equatable, Sendable {
     private weak var stoppedLoad: WKNavigation?
     /// The load of a typed name that Vane, not the user, chose https for, until the site answers.
     private weak var typedUpgrade: WKNavigation?
+    /// The http load tried after that one failed, and the https address it stands in for.
+    private var plainTry: (load: WKNavigation?, from: URL)?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -2784,7 +2786,9 @@ package struct TitleReveal: Equatable, Sendable {
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
         continuedWithoutWorker = false
         failedForm = provisionalForm
-        show(error, in: w, requested: provisionalTarget, typed: navigation === typedUpgrade)
+        let first = navigation != nil && navigation === plainTry?.load ? plainTry?.from : nil
+        plainTry = nil
+        show(error, in: w, requested: provisionalTarget, typed: navigation === typedUpgrade, first: first)
     }
 
     /// Under memory pressure WebKit stops a site's service worker the moment its last page
@@ -2807,6 +2811,7 @@ package struct TitleReveal: Equatable, Sendable {
     package func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard ownsNavigation(navigation, in: w) else { return }
         typedUpgrade = nil
+        plainTry = nil
         certificateNavigation = navigation
         certificateDestinationURL = w.url
         provisionalForm = nil   // the site has it
@@ -2818,7 +2823,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// and in `location`, so the page's own Try Again button retries the right thing.
     /// `requested`: what was being loaded, for an error that names no URL.
     /// `typed`: it was what `typedUpgrade` loads.
-    func show(_ error: Error, in w: WKWebView, requested: URL? = nil, typed: Bool = false) {
+    /// `first`: the address tried before this one, which Try Again starts from.
+    func show(_ error: Error, in w: WKWebView, requested: URL? = nil, typed: Bool = false, first: URL? = nil) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         guard ErrorPage.shouldShow(error) else {
             // Nothing to draw and nothing coming: the navigation was cancelled — by a
@@ -2827,7 +2833,7 @@ package struct TitleReveal: Equatable, Sendable {
             Peek.dismissIfBlank(self)
             return
         }
-        let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        let failed = first ?? (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? requested ?? URL(string: address)
         guard let failed else { return }
         // Only the address that was typed: a rule may have led the load to another one.
@@ -2840,7 +2846,11 @@ package struct TitleReveal: Equatable, Sendable {
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
             // With the mode off nobody asked to be stopped: a typed name is tried on http, as in other browsers.
-            if typed, !HTTPSOnly.enabled { expectNavigation(w.load(URLRequest(url: http))); return }
+            if typed, !HTTPSOnly.enabled {
+                plainTry = (w.load(URLRequest(url: http)), failed)
+                expectNavigation(plainTry?.load)
+                return
+            }
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: w))
