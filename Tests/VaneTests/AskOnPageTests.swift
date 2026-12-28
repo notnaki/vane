@@ -61,7 +61,8 @@ import XCTest
     func testAPDFIsReadFromItsFile() throws {
         let file = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 400, height: 200)
-        let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: file as CFMutableData)), mediaBox: &box, nil))
+        let consumer = try XCTUnwrap(CGDataConsumer(data: file as CFMutableData))
+        let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
         for words in ["Revenue grew by a third", "Costs fell by half"] {
             context.beginPDFPage(nil)
             context.textPosition = CGPoint(x: 20, y: 100)
