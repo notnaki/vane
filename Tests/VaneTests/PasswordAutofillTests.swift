@@ -1184,11 +1184,13 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                        "<input class=name id=':r1:'>", "<input class=name name=kullanici><input type=checkbox>",
                        "<input type=hidden name=username autocomplete=username><input class=name type=tel name=mobile>"] {
             let (web, capture) = try await fixture("<form>\(fields)<input id=password type=password></form>")
-            expectTrue(try await fill(web), fields)
-            expectEqual(try await js(web, "document.querySelector('.name').value") as? String, "ada", fields)
+            // WebKit sends no form whose email field holds anything else.
+            let account = fields.contains("type=email") ? "ada@example.test" : "ada"
+            expectTrue(try await fill(web, account: account), fields)
+            expectEqual(try await js(web, "document.querySelector('.name').value") as? String, account, fields)
             _ = try await js(web, "document.forms[0].requestSubmit()")
-            try await wait { capture.messages.contains { $0["password"] != nil } }
-            expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, "ada", fields)
+            try await wait(for: "a sign-in from \(fields)") { capture.messages.contains { $0["password"] != nil } }
+            expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, account, fields)
             expectEqual(capture.messages.last { $0["password"] != nil }?["signIn"] as? Bool, true, fields)
         }
     }

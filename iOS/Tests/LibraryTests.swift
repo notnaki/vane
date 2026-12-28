@@ -606,6 +606,7 @@ import WebKit
     /// Eight newer pages of a site do not push its front page off the list.
     func testTypingASitesNameListsItsFrontPageFirst() {
         let browser = Browser()
+        browser.clearHistory()  // what an earlier run left in this simulator
         let story = { (n: Int) in URL(string: "https://www.quayside.example/story/\(n)")! }
         let pages = (0..<9).map(story) + [URL(string: "https://www.quayside.example/")!]
         browser.syncedHistory = { pages.enumerated().map { Visit(url: $1, title: "News", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
