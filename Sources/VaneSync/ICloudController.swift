@@ -229,6 +229,8 @@ import Foundation
         saveSwitches()
         if !enabled { status = "\(category.title) sync is off; existing copies are kept" }
         if !enabled && category == .history { forgetHistoryWhileOff() }
+        // What was up to date is not with one more, and a sync under way just ended (`revoke`).
+        if enabled && masterEnabled { Task { await syncSoon() } }
     }
 
     /// With History off, the journal keeps no record of visits: no URL outlives a clear, and
@@ -249,6 +251,7 @@ import Foundation
         enabledCategories = Set(ICloudCategory.allCases)
         secrets?.acknowledgeReset(enabled: enabledCategories.filter(\.isSecret))
         saveSwitches()
+        if masterEnabled { Task { await syncSoon() } }
     }
     func setMasterEnabled(_ enabled: Bool) async {
         if enabled && removalInProgress { return }
