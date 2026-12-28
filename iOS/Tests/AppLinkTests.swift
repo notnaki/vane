@@ -210,18 +210,18 @@ final class AppLinkTests: XCTestCase {
 
     /// The answer to a form, an order say, that iOS ended: the form is not sent again.
     @MainActor func testAFormsPageComesBackByItsAddress() {
-        let delegate = PageDelegate(), web = WKWebView()
+        let delegate = PageDelegate()
         let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "https://example.com/file.zip")!, title: ""))
         delegate.tab = tab
         let again = FakeAction(.formResubmitted, user: false)
         _ = Unmanaged.passRetained(again)
         for returning in [true, false] {
+            let web = WKWebView()
             tab.returning = returning
             var answer: WKNavigationActionPolicy?
             delegate.webView(web, decidePolicyFor: again, preferences: WKWebpagePreferences()) { policy, _ in answer = policy }
             XCTAssertEqual(answer, .cancel)
-            XCTAssertEqual(web.isLoading, returning, "by its address; one not on screen asks nothing")
-            web.stopLoading()
+            XCTAssertTrue(web.isLoading, "by its address, also where it can't ask")
         }
     }
 

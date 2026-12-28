@@ -920,10 +920,12 @@ extension ArcImport {
                              save: (PasswordOrigin, String, String) -> Bool) {
         var already = existing
         var offered: Set<String> = []
+        let current = logins.filter { $0.origin == $0.origin.imported }
         let moved = logins.filter { $0.origin != $0.origin.imported }
-        for login in logins.filter({ $0.origin == $0.origin.imported }) + moved.map({ (origin: $0.origin.imported, account: $0.account, password: $0.password) }) {
+            .map { (origin: $0.origin.imported, account: $0.account, password: $0.password) }
+        for (index, login) in (current + moved).enumerated() {
             let id = login.origin.key(account: login.account)
-            if existing.contains(id), let update, offered.insert(id).inserted {
+            if index < current.count, existing.contains(id), let update, offered.insert(id).inserted {
                 switch update(login.origin, login.account, login.password) {
                 case nil: counts.passwordsAlready += 1
                 case true?: counts.passwordsUpdated += 1
