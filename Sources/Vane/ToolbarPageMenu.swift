@@ -113,17 +113,16 @@ struct ToolbarPageMenu: View {
         .onChange(of: store.palette != nil) { if store.palette != nil { settings = false } }
     }
 
+    /// In any Space or window, as in Safari: what is heard is often in the Space just left.
+    private var others: [Tab] { Suspension.allTabs.filter { $0 !== tab && $0.existingWeb != nil && $0.audible } }
+
     private var audio: some View {
         Menu {
             Button(muted ? "Unmute This Tab" : "Mute This Tab") { run { TabAudio.toggleMute(tab) } }
             Button("Mute Other Playing Tabs") {
-                run {
-                    for other in store.tabs where other !== tab && other.audible && other.existingWeb != nil {
-                        TabAudio.setMuted(other, true)
-                    }
-                }
+                run { for other in others { TabAudio.setMuted(other, true) } }
             }
-            .disabled(!store.tabs.contains { $0 !== tab && $0.audible && $0.existingWeb != nil })
+            .disabled(others.isEmpty)
         } label: {
             Label(muted ? "Unmute Audio" : "Mute Audio", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         }
