@@ -235,9 +235,10 @@ import vane
             (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
         }
         // A form that names its account in its own language, or not at all: Steam's ids are
-        // generated. The text field before the password is then the account, as a guess.
+        // generated. The text field before the password is then the account, as a guess. One that
+        // has been a password field, shown as text by the page, never is.
         function unnamedInput(el) {
-          return ['text', 'email', 'tel'].includes(el.type) && !el.readOnly && !el.disabled && !revealed(el) && !oneTimeCode(el) &&
+          return ['text', 'email', 'tel'].includes(el.type) && !el.readOnly && !el.disabled && !wasShown.has(el) && !oneTimeCode(el) &&
             rolesOf(el).every(function (r) { return r === 'on' || r === 'off' || r === 'email' || r.startsWith('section-'); }) &&
             !/captcha|verification|confirm|search|code|pin|(first|last|full|display|nick|company).?name/i.test(named(el));
         }
@@ -416,7 +417,8 @@ import vane
             user = shownFirst(before, usernameInput, scrolled);
             // A phone number beside a password can also be the thing being changed.
             if (!user) { user = shownFirst(before, phoneOrNumberInput, scrolled); guess = !!user; }
-            if (!user && root !== document) {
+            // Nor where the account is known from the step before.
+            if (!user && root !== document && !carriedAccount({ pass: pw })) {
               user = before.find(function (el) { return unnamedInput(el) && shown(el, scrolled); });
               guess = !!user;
             }
@@ -579,6 +581,8 @@ import vane
             // Hidden/read-only account identities validate the choice; they are not
             // editable username steps and must never be overwritten.
             m.passwordOnly = !!p && !!p.pass && (!p.user || !usableInput(p.user));
+            // The account may be known from the page before; Vane tells it from a guessed field here.
+            if (m.ready && p && p.pass && p.guess) { m.passwordOnly = true; m.accountHint = ''; }
           }
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
@@ -849,9 +853,11 @@ import vane
             if (!usableInput(identity.user)) p.user = null;
           }
           if (!p.pass && !p.user) return false;
+          // The page before named the account: a field only guessed to be it is something else.
+          var named = continuation && p.guess && p.pass;
           // A phone number already typed stays, unless the login was picked in its own field.
-          var kept = p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
-          if (kept && (automatic || !p.pass)) return false;
+          var kept = named ? p.user : p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
+          if (kept && !named && (automatic || !p.pass)) return false;
           var root = rootFor(p.pass || p.user), expectedTarget = token(p);
           if (kept) p.user = null;
           if (automatic && [p.user, p.pass, rootFor(p.pass || p.user)].some(function (el) {
@@ -877,7 +883,7 @@ import vane
             var hint = currentIdentity && currentIdentity.user;
             if (account && !kept && hint && hint.value && !sameAccount(hint.value, account)) return false;
             if (account && !kept && current.user && (!hint || usableInput(hint)) && !sameAccount(current.user.value, account)) return false;
-            if (!current.user) selectedAccounts.set(p.pass, account);
+            if (!current.user || named) selectedAccounts.set(p.pass, account);
             setValue(p.pass, password);
           }
           return true;   // never auto-submit

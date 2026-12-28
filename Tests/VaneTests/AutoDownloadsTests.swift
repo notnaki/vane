@@ -29,7 +29,7 @@ import VaneCore
     func testFilesStartedDuringTheQuestionGoAheadAndWaitForTheAnswer() {
         for answer in [true, false] {
             let tab = Tab(isPrivate: true, profileID: UUID()), web = WKWebView()
-            tab.autoDownloads = AutoDownloads.State(input: AutoDownloads.lastInput, document: tab.readingDocumentGeneration, count: 1, asking: true)
+            tab.autoDownloads = AutoDownloads.State(input: AutoDownloads.lastInput, document: tab.committedDocument, count: 1, asking: true)
             var told: [Bool] = [], later: [Bool] = []
             for _ in 0..<3 {
                 let decision = NSObject(), download = NSObject()

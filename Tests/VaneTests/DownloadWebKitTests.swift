@@ -63,7 +63,8 @@ import XCTest
     }
 
     func complete(_ row: Downloads.Item, bytes: Data, persisted: Bool = true) async throws {
-        try await compatibilityWait { !row.status.isLive }
+        // `restored` below is the next launch, which removes what one still running left.
+        try await compatibilityWait { !self.manager.items.contains { $0.status.isLive } }
         XCTAssertEqual(row.status, .done, row.subtitle)
         let file = try XCTUnwrap(row.url)
         XCTAssertEqual(try Data(contentsOf: file), bytes)

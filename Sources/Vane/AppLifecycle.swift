@@ -229,6 +229,7 @@ package enum QuitAsk {
 
     /// The last moment an edit is still taken: whatever is being typed is saved on this.
     package static let savesDrafts = Notification.Name("VaneSavesDrafts")
+    package static let closesSheets = Notification.Name("VaneClosesSheets")
 
     /// Quiesce new user intent while accepted writes and recovery handoff finish.
     /// External ingress remains FIFO queued and is released if the handoff is cancelled.
@@ -382,7 +383,7 @@ package enum QuitAsk {
     /// Quit, closing each sheet first the way its own Cancel would. `after` runs back here,
     /// which happens only when the quit did not, or is still finishing its saves.
     package func terminateClosingSheets(then after: @escaping @MainActor () -> Void) {
-        NotificationCenter.default.post(name: Self.savesDrafts, object: nil)   // one may be written in a sheet
+        NotificationCenter.default.post(name: Self.closesSheets, object: nil)   // a note may be written in one
         for window in NSApp.windows where window.isVisible {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         }

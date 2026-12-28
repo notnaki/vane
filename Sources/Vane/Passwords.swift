@@ -609,6 +609,12 @@ package enum Passwords {
                     }
                     account = (known.first(where: { $0.secret == typed }) ?? known.first(where: { $0.secret == current }))?.account ?? step
                 }
+                // Saved as Ada@Example.com, sent as ada@example.com: the same address.
+                if account.contains("@") {
+                    let names = try matches(origin, profileID).map(\.account)
+                    if !names.contains(account),
+                       let same = names.first(where: { $0.caseInsensitiveCompare(account) == .orderedSame }) { account = same }
+                }
                 let saved = try password(origin, account, profileID)
                 try checkServiceCancellation()
                 return (account, saved, try revision(origin, account, profileID))

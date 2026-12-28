@@ -579,7 +579,7 @@ import WebKit
         let allowed: Bool = await withCheckedContinuation { answered in
             DownloadAnswer.wait(download) { answered.resume(returning: $0) }
         }
-        guard allowed else { return nil }
+        guard allowed, download.delegate != nil else { return nil }     // or it failed meanwhile
         let target = destination(for: suggestedFilename)
         // The site's error page, not the file. As in Vane's tabs (Downloads.refusal).
         if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {
@@ -629,8 +629,12 @@ import WebKit
         let file = downloads.removeValue(forKey: ObjectIdentifier(download))
         // WebKit writes under the real name, and nothing here can resume it.
         if let file { try? FileManager.default.removeItem(at: file) }
+        download.delegate = nil
         guard (error as NSError).code != NSURLErrorCancelled else { return }
-        couldNotDownload(file, error.localizedDescription)
+        // Nothing before the answer it waits for, nor after a no.
+        DownloadAnswer.wait(download) { [weak self] yes in
+            if yes { self?.couldNotDownload(file, error.localizedDescription) }
+        }
     }
 
     func couldNotDownload(_ file: URL?, _ reason: String) {

@@ -1333,6 +1333,22 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         try await wait { capture.messages.contains { $0["password"] as? String == "fixture-secret" } }
         expectFalse(capture.messages.contains { $0["account"] as? String == "fixture-secret" })
         expectTrue(capture.messages.contains { $0["account"] as? String == "ada@example.test" })
+        // Nor on a page whose fields say nothing about themselves.
+        let (plain, sent) = try await fixture("<form><input id=a type=password value=old-secret><input id=b type=password value=fixture-secret></form>")
+        _ = try await js(plain, "a.type='text'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+        try await wait { sent.messages.contains { $0["password"] as? String == "fixture-secret" } }
+        expectFalse(sent.messages.contains { $0["account"] as? String == "old-secret" })
+    }
+
+    /// The account was given on the page before: a field nothing is known about is not it.
+    func testAFieldOnlyGuessedToBeTheAccountDoesNotStopThePasswordStep() async throws {
+        let (web, capture) = try await fixture("<form><input id=':r1:' class=other><input id=password type=password></form>")
+        let script = Autofill.fillJS(account: "ada", password: "fixture-secret", automatic: true, continuation: true)
+        expectEqual(try await js(web, script, world: Autofill.world) as? Bool, true)
+        expectEqual(try await js(web, "document.querySelector('.other').value + ' ' + password.value") as? String, " fixture-secret")
+        _ = try await js(web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] != nil } }
+        expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, "ada")
     }
 
     func testMismatchedNewPasswordConfirmationDoesNotOffer() async throws {

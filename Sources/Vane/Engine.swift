@@ -432,6 +432,8 @@ package struct TitleReveal: Equatable, Sendable {
     let draftProtection = DraftProtection()
     package var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()
+    /// The document on screen and the one before it. A load that ends as a download changes neither.
+    var committedDocument = UUID(), previousDocument: UUID?
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
@@ -2167,7 +2169,7 @@ package struct TitleReveal: Equatable, Sendable {
               step.continuationAllowed, !step.awaitingNavigation, step.expires > .now,
               passwordContinuationFill?.id != continuation.id,
               step.origin == origin, secureOrigin == origin else { return false }
-        return account.map { $0 == step.account } ?? true
+        return account.map { $0.caseInsensitiveCompare(step.account) == .orderedSame } ?? true
     }
 
     /// Only ever on request (the menu command). One saved login fills straight in; several
@@ -2215,7 +2217,8 @@ package struct TitleReveal: Equatable, Sendable {
             if let continuation, !self.permitsPasswordContinuation(continuation, origin: origin, account: accountHint) { return }
             var hits = hits
             if automatic, let hint = accountHint, !hint.isEmpty {
-                hits = hits.filter { $0.account == hint }
+                let exact = hits.filter { $0.account == hint }
+                hits = exact.isEmpty ? hits.filter { $0.account.caseInsensitiveCompare(hint) == .orderedSame } : exact
             }
             guard hits.count > 1 else {
                 if let one = hits.first {
@@ -2879,6 +2882,7 @@ package struct TitleReveal: Equatable, Sendable {
         favicons.load(for: self)
         if w === existingWeb {
             touched = false; objectedAt = nil
+            previousDocument = committedDocument; committedDocument = readingDocumentGeneration
             Reader.navigationCommitted(self)
             // At commit, not provisional start: a link that turns out to be a download
             // leaves the translated page on screen, and its state with it.
@@ -3570,7 +3574,7 @@ package struct TitleReveal: Equatable, Sendable {
             // The page a sign-in led to asks for the password again: the site refused the one sent.
             if subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
                (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
-               let sent = offer.signedInFrom, sent != readingDocumentGeneration, offer.origin == secureOrigin {
+               offer.signedInFrom != nil, offer.signedInFrom == previousDocument, offer.origin == secureOrigin {
                 pendingSave?.refused = true
             }
             guard subframe == nil, let target = body["target"] as? String,
@@ -3578,7 +3582,7 @@ package struct TitleReveal: Equatable, Sendable {
                   let step = passwordStep, !step.awaitingNavigation, step.continuationAllowed,
                   step.origin == secureOrigin, step.expires > .now else { return }
             let hint = body["accountHint"] as? String ?? ""
-            guard hint.isEmpty || hint == step.account else { return }
+            guard hint.isEmpty || hint.caseInsensitiveCompare(step.account) == .orderedSame else { return }
             if let claim = passwordContinuationFill, claim.id == step.id,
                claim.document == readingDocumentGeneration {
                 passwordContinuationFill?.pendingTarget = target
@@ -3655,16 +3659,17 @@ package struct TitleReveal: Equatable, Sendable {
         // says yes to on autopilot leaves the most personal thing there is.
         guard !isPrivate, !Passwords.isNeverSaved(host: host, profileID: profileID) else { return }
         var account = (body["account"] as? String) ?? ""
-        var step = ""
-        if account.isEmpty, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
+        var step = "", guessed = body["guess"] as? Bool == true && !account.isEmpty
+        if account.isEmpty || guessed, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
            sent.origin == secureOrigin, sent.expires > .now {
             // Still awaiting its navigation, it came from the document on screen: the step before
             // this one on a single-page site, or an address sent for something else.
-            if sent.awaitingNavigation || sent.guess { step = sent.account } else { account = sent.account }
+            if !sent.awaitingNavigation, !sent.guess { account = sent.account; guessed = false }
+            else if account.isEmpty { step = sent.account }
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
-        if body["guess"] as? Bool == true, body["account"] as? String != "" { step = account; account = "" }
+        if guessed { step = account; account = "" }
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,
@@ -3709,7 +3714,7 @@ package struct TitleReveal: Equatable, Sendable {
         let step = step.isEmpty && pendingSave?.origin == origin ? pendingSave?.account ?? "" : step
         passwordSaveReadTask?.cancel()
         let request = UUID()
-        let page = web, profile = profileID, reader = passwordReader, document = readingDocumentGeneration
+        let page = web, profile = profileID, reader = passwordReader, document = committedDocument
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
         followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil

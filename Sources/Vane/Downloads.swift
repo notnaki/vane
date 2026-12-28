@@ -772,6 +772,7 @@ import VaneCore
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         // One of several a page started may still wait for "Allow … to download multiple files?".
         DownloadAnswer.wait(download) { [self] yes in
+            guard download.delegate != nil else { return completionHandler(nil) }   // failed meanwhile
             guard yes else {
                 self.download(download, didFailWithError: URLError(.cancelled), resumeData: nil)
                 completionHandler(nil)
@@ -803,6 +804,12 @@ import VaneCore
     }
 
     package func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        download.delegate = nil
+        // One a page started tells nothing before the answer it waits for, nor after a no.
+        DownloadAnswer.wait(download) { [self] yes in ended(download, yes ? error : URLError(.cancelled), resumeData) }
+    }
+
+    private func ended(_ download: WKDownload, _ error: Error, _ resumeData: Data?) {
         if (error as? URLError)?.code != .cancelled { refuse(download, error.localizedDescription) }
         pendingDownloads.removeValue(forKey: ObjectIdentifier(download))
         saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
@@ -1409,8 +1416,8 @@ extension Downloads {
     static func decide(_ state: inout State?, input: TimeInterval, document: UUID) -> Decision {
         if state == nil { state = State(input: input, document: document) }
         // A page that navigates itself without a click keeps its count. An Allow ends with the
-        // page; a Don't Allow lasts until you click or type, or a page re-loading itself
-        // (every download starts a new document) would bring the sheet straight back.
+        // page; a Don't Allow lasts until you click or type, or a page re-loading itself would
+        // bring the sheet straight back.
         if state!.document != document { state!.document = document; if state!.verdict == true { state!.verdict = nil } }
         if state!.input != input { state!.input = input; state!.count = 0; if state!.verdict == false { state!.verdict = nil } }
         state!.count += 1
@@ -1454,7 +1461,7 @@ extension Downloads {
 
     static func gate(_ popup: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
         let done = Once(answer), tab = asker(of: popup, web: web)
-        let document = tab.readingDocumentGeneration
+        let document = tab.committedDocument
         let previous = tab.autoDownloads?.input
         // A click's one pop-up is stamped as it opens, and takes the screen from its opener.
         let stamp = tab === popup
@@ -1489,7 +1496,7 @@ extension Downloads {
                     guard let tab else { return asked(false) }
                     let yes = response == .alertSecondButtonReturn
                     if tab.autoDownloads?.document == document { tab.autoDownloads?.verdict = yes }
-                    asked(yes && tab.readingDocumentGeneration == document)
+                    asked(yes && tab.committedDocument == document)
                 }
             }
         }

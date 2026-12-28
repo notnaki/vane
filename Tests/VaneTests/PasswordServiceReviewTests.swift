@@ -88,6 +88,9 @@ private final class ReviewedCredentialFixture: @unchecked Sendable {
         XCTAssertEqual(unknown, "")
         let named = try await account("carol", "new", current: "bob-old")
         XCTAssertEqual(named, "carol")
+        reader.matches = { origin, _ in ["Ada@Example.test"].map { .init(origin: origin, account: $0) } }
+        let typed = try await account("ada@example.test", "new")
+        XCTAssertEqual(typed, "Ada@Example.test", "the same address, saved in other letters")
     }
 
     func testFlushWaitsForSaveIntentRegisteredBeforeItsTaskStarts() async throws {

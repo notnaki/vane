@@ -845,7 +845,7 @@ private struct EaselItemEditor: View {
             }
         }.padding(24).frame(width: 430)
             // Quit closes the sheet: what is written in it goes on the board, as an open text box does.
-            .onReceive(NotificationCenter.default.publisher(for: AppLifecycle.savesDrafts)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: AppLifecycle.closesSheets)) { _ in
                 if !saving, !hasInvalidSource { draft(item) }
             }
     }
