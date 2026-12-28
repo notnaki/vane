@@ -42,8 +42,8 @@ import vane
             connection Vane cannot vouch for, and anyone able to produce this certificate \
             can read it.
 
-            Vane will stop asking for this one certificate on this one site. If the site \
-            ever presents a different certificate, you will be asked again.
+            Vane will not ask again about this one certificate on this one site for up to a \
+            week. If the site presents a different certificate, you will be asked again.
 
             SHA-256: \(CertificateTrust.spaced(fingerprint))
             """
