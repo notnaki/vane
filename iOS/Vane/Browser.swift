@@ -1095,8 +1095,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     private func watch(_ tab: Tab) {
         tab.onDownloadOnly = { [weak self, weak tab] in
-            guard let self, let tab else { return }
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
             withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+            // As on the Mac: a sign-in's window, or a tab opened onto a file, is nothing to go back to.
+            self.closed.removeAll { $0.saved.id == tab.id }
         }
         tab.onPull = { [weak self, weak tab] choice in
             guard let self, let tab else { return }

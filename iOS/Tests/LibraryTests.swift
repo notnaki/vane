@@ -273,6 +273,10 @@ import WebKit
         browser.close(tab)
         XCTAssertEqual(browser.selectedID, back.id)
         browser.close(back)
+        // One that closes itself (a sign-in's window, a file's tab) is not what Reopen Closed Tab brings back.
+        browser.open(URL(string: "https://example.com/window")!)
+        try XCTUnwrap(browser.selected).onDownloadOnly()
+        XCTAssertEqual(browser.closed.last?.saved.id, back.id)
     }
 
     /// Next and Previous Tab go round; a tab opened behind stays there, and Incognito again keeps the page.
