@@ -73,6 +73,15 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertGreaterThan(tabs[0].lastActive, .distantPast)
     }
 
+    func testASplitIsSavedWithThePageItsPinComesBackOn() throws {
+        let (store, tabs) = fixture(count: 2)
+        let pages = try tabs.map { try XCTUnwrap($0.currentURL).absoluteString }
+        store.move(tabs[0].id, to: .pinned)
+        tabs[0].park(url: URL(string: "about:blank")!, Parked())
+        store.splits = [try XCTUnwrap(Split(tabs: tabs.map(\.id)))]
+        XCTAssertEqual(store.savedSplits.first?.urls, pages)
+    }
+
     func testATabFromAnotherWindowIsNotAPane() {
         let (store, tabs) = fixture(count: 2)
         store.current = tabs[0].id

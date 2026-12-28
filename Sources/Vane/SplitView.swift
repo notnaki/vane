@@ -527,9 +527,10 @@ package struct Split: Equatable, Sendable {
             // shifts every pane after it, and `active` is an index into the panes.
             let kept: [(pane: Int, url: String)] = split.tabs.enumerated().compactMap { i, id in
                 // Nor is a pane the session leaves out, or the rest would not fit it any more.
-                guard let tab = tabs.first(where: { $0.id == id }), let url = tab.currentURL,
-                      TabAddress.restorable(url) || (tab.stays && TabAddress.restorable(tab.homeURL)) else { return nil }
-                return (i, url.absoluteString)
+                // A pin on a page that can't come back is named by its home, as in the session.
+                guard let tab = tabs.first(where: { $0.id == id }),
+                      let url = pinURL(tab.currentURL) ?? (tab.stays ? pinURL(tab.homeURL) : nil) else { return nil }
+                return (i, url)
             }
             guard kept.count >= 2 else { return nil }
             // The focused pane if it survived, else the first — never whatever tab happens to
