@@ -550,15 +550,21 @@ import VaneCore
     /// the storage its API erases, it holds the blocking rules and page scripts the extension
     /// registered by itself, which would be back, and at work, once it is installed again.
     package static func removeStorageFolder(of controller: WKWebExtensionController, runtimeID: String? = nil) {
+        guard let folder = storageFolder(of: controller, runtimeID: runtimeID) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Where that folder is, there or not: WebKit makes an extension's when it first runs. Nil when it does not say.
+    package static func storageFolder(of controller: WKWebExtensionController, runtimeID: String? = nil) -> URL? {
         let configuration = controller.configuration, key = "_storageDirectoryPath"
         guard configuration.isPersistent, configuration.responds(to: Selector((key))),
-              let path = configuration.value(forKey: key) as? String, !path.isEmpty else { return }
+              let path = configuration.value(forKey: key) as? String, !path.isEmpty else { return nil }
         var folder = URL(fileURLWithPath: path, isDirectory: true)
         if let runtimeID {
-            guard !runtimeID.isEmpty, !runtimeID.hasPrefix("."), !runtimeID.contains("/") else { return }
+            guard !runtimeID.isEmpty, !runtimeID.hasPrefix("."), !runtimeID.contains("/") else { return nil }
             folder.appendPathComponent(runtimeID, isDirectory: true)
         }
-        try? FileManager.default.removeItem(at: folder)
+        return folder
     }
 
     // Session storage belongs to the old context in memory. WebKit cannot query

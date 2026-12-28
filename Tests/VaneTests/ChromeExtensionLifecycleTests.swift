@@ -77,6 +77,29 @@ import XCTest
         XCTAssertFalse(ExtensionStartup.state(owner: id, profileID: profile).installed)
     }
 
+    /// Beside the copy iCloud sent, off as it arrives, it was a second entry. One that has run
+    /// here keeps what it saved, and its entry.
+    func testAStoreInstallReplacesTheUnusedCopyFromICloud() async throws {
+        let codes = ExtensionCodeStore(profileID: profile), copy = "/icloud-extension/copy"
+        let record = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: try codes.stage(folder).revision,
+            sourcePath: folder.path, name: "Store Fixture", version: "1.0", summary: "",
+            required: ExtensionAccess(permissions: ["storage"], sites: []), optional: ExtensionAccess(permissions: [], sites: []),
+            compatibility: [], iCloudStoreID: source.id)
+        try codes.save([copy: record])
+        UserDefaults.vane.set([copy], forKey: ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile))
+        let host = ExtensionHost.host(for: profile)
+        XCTAssertEqual(host.entries.map(\.path), [copy])
+        let saved = try XCTUnwrap(ExtensionHost.storageFolder(of: host.controller, runtimeID: record.identity.lowercased()))
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        _ = try await install(host)
+        XCTAssertEqual(Set(host.entries.map(\.path)), [copy, source.key])
+        try FileManager.default.removeItem(at: saved)
+        try write(version: "2.0")
+        _ = try await install(host)
+        XCTAssertEqual(host.entries.map(\.path), [source.key])
+        XCTAssertEqual(try codes.records().keys.sorted(), [source.key])
+    }
+
     func testStoreUpdatePreservesAnExistingUUIDOnlyHost() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)
