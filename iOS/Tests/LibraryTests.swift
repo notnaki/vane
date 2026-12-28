@@ -576,6 +576,14 @@ import WebKit
         [first, second].forEach(browser.close)
     }
 
+    /// Japanese puts no spaces between its words: a long article is not a minute's read.
+    func testReadingTimeCountsWordsWithoutSpaces() {
+        let article = { (text: String) in Article(title: "", site: "", blocks: [.init(heading: false, text: text)]) }
+        XCTAssertEqual(article(String(repeating: "word ", count: 700)).minutes, 3)
+        XCTAssertGreaterThan(article(String(repeating: "今日はとても良い天気です。", count: 300)).minutes, 3)
+        XCTAssertEqual(article("Short.").minutes, 1)
+    }
+
     /// What you type finds each matching page once, newest first, however many there are.
     func testTypingFindsEachMatchingPageOnce() {
         let browser = Browser()

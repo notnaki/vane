@@ -475,6 +475,15 @@ struct Article: Hashable, Identifiable {
     var title: String, site: String, blocks: [Block]
     /// Arabic, Hebrew, Persian: set from the right, as the page is.
     var rtl = false
+    /// ponytail: 230 words a minute, an adult's usual pace. Counted as each language has them: Chinese,
+    /// Japanese and Thai put no spaces between theirs.
+    var minutes: Int {
+        var words = 0
+        for text in blocks.map(\.text) {
+            text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        }
+        return max(1, words / 230)
+    }
     /// Picks the element whose paragraphs hold the most text, then reads its headings and
     /// paragraphs in order. ponytail: a cut-down Readability; port the Mac's Reader scoring
     /// if real articles come out wrong.

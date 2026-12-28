@@ -1592,9 +1592,7 @@ struct ReaderView: View {
     @AccessibilityFocusState private var onTitle: Bool
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
-        let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
-        // ponytail: 230 words a minute, an adult's usual pace.
-        let length = Text("\(max(1, words / 230)) min read")
+        let length = Text("\(article.minutes) min read")
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
             LazyVStack(alignment: .leading, spacing: 16 * size) {
