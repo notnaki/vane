@@ -1255,10 +1255,14 @@ package struct TitleReveal: Equatable, Sendable {
         // the card's ground (the Space's light or dark, as Arc's loading card wears it)
         // show instead. Drawing comes back on below, so a page with no background of its
         // own (text/plain, JSON) is opaque again once it has loaded.
-        // ponytail: back on at the first `isLoading` false, not at commit, because a tab
-        // woken through `interactionState` gets no didCommit. Ceiling: a page that never
-        // finishes its first load and paints no background stays see-through until it does.
+        // Back on at the first `isLoading` false, not at commit, because a tab woken through
+        // `interactionState` gets no didCommit; and before that as soon as there is text to
+        // read (`renderingProgressDidChange`), which one slow picture must not keep black on
+        // a dark Space.
         web.setValue(false, forKey: "drawsBackground")
+        if web.responds(to: NSSelectorFromString("_setObservedRenderingProgressEvents:")) {
+            web.setValue(Tab.firstContent, forKey: "observedRenderingProgressEvents")
+        }
         obs = [
             web.observe(\.title, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
@@ -1268,9 +1272,7 @@ package struct TitleReveal: Equatable, Sendable {
             web.observe(\.isLoading, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !w.isLoading else { return }
-                    if w.value(forKey: "drawsBackground") as? Bool == false {
-                        w.setValue(true, forKey: "drawsBackground")
-                    }
+                    self.drawBackground(of: w)
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
                     self.settleStrandedLoad(in: w)
@@ -1351,6 +1353,25 @@ package struct TitleReveal: Equatable, Sendable {
         // tab's rows and mark the session for saving. `setMuted` publishes for the mute itself.
         TabAudio.watch(self) { [weak self] in if let self, self.audible != $0 { self.audible = $0 } }
         TabAudio.reapply(self)
+    }
+
+    /// Only the first load of a web view has it off (see `attach`).
+    private func drawBackground(of w: WKWebView) {
+        if w.value(forKey: "drawsBackground") as? Bool == false { w.setValue(true, forKey: "drawsBackground") }
+    }
+
+    /// `_WKRenderingProgressEventFirstVisuallyNonEmptyLayout`.
+    private static let firstContent: UInt = 1 << 1
+
+    /// The page being loaded has something on it. An empty one that its scripts have yet to
+    /// fill counts too, and stays as it is: white would be the flash again.
+    @objc(_webView:renderingProgressDidChange:)
+    func renderingProgressDidChange(_ w: WKWebView, _ events: UInt) {
+        guard events & Tab.firstContent != 0, existingWeb === w,
+              w.value(forKey: "drawsBackground") as? Bool == false else { return }
+        w.evaluateJavaScript("!!document.body?.innerText.trim()", in: nil, in: .vane) { [weak self, weak w] answer in
+            if let self, let w, (try? answer.get()) as? Bool == true { self.drawBackground(of: w) }
+        }
     }
 
     private func updatePageTitle(from observedWeb: WKWebView, settled: Bool = false) {

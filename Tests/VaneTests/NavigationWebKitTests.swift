@@ -38,6 +38,18 @@ import XCTest
         return navigation
     }
 
+    /// On a dark Space the black text of a page with no background of its own could not be read
+    /// until its last picture had come.
+    func testAPageStillWaitingForAPictureHasItsBackground() async throws {
+        server.pages["/slow"] = "<title>Slow</title><p>\(String(repeating: "Something to read. ", count: 20))</p><img src='/held'>"
+        server.heldPaths.insert("/held")
+        defer { server.heldPaths.remove("/held") }
+        XCTAssertEqual(tab.web.value(forKey: "drawsBackground") as? Bool, false)
+        _ = tab.web.load(URLRequest(url: try server.url("/slow")))
+        try await compatibilityWait { self.tab.web.value(forKey: "drawsBackground") as? Bool == true }
+        XCTAssertTrue(tab.web.isLoading)
+    }
+
     /// Password fill stood aside for the load Stop had ended, on a page that never left.
     func testStopEndsTheLoadThePageWasLeavingFor() async throws {
         server.pages["/login"] = "<title>Login</title><a id='slow' href='/held'>Slow</a>"
