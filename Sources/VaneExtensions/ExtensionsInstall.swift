@@ -8,6 +8,7 @@ extension ExtensionHooks {
     package static func install() {
         // WebKit requires registration before assigning a non-default extension base URL.
         WKWebExtension.MatchPattern.registerCustomURLScheme("safari-web-extension")
+        ExtensionStartup.watchSleep()
         restoreSettings = { ExtensionChromeSettings.restore(profileID: $0) }
         configure = {
             // In this order: the tab groups script runs ahead of the stand-ins, which leave a

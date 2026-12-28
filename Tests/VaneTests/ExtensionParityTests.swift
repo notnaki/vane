@@ -301,6 +301,27 @@ import XCTest
         XCTAssertNil(alarm.due, "a single alarm is over once it has fired")
     }
 
+    func testAlarmsAreMadeAgainAfterTheMacSlept() async throws {
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        let extras = ExtensionExtrasState()
+        func ask(_ operation: String, _ arguments: [String: Any] = [:]) throws -> [String: Any]? {
+            try ExtensionStartup.answer(operation, arguments, extras: extras, for: context, profileID: profile) as? [String: Any]
+        }
+        XCTAssertNotNil(try ask("startup.restore"))
+        _ = try ask("startup.menus", ["ops": [["create": ["id": "a"]]]])
+        _ = try ask("alarms.when", ["name": "missed", "time": 1_000, "exact": true])
+        XCTAssertNil(try ask("startup.restore"), "a worker starts many times a day")
+        extras.restored[ObjectIdentifier(context)] = ExtensionStartup.asleep - 3600
+        let before = Date.now.timeIntervalSince1970 * 1000 - 1
+        let again = try XCTUnwrap(try ask("startup.restore"))
+        XCTAssertEqual((again["menus"] as? [Any])?.count, 0, "the menus are still there")
+        let alarms = try XCTUnwrap(again["alarms"] as? [[String: Any]])
+        XCTAssertEqual(alarms.map { $0["name"] as? String ?? "" }, ["missed"])
+        XCTAssertGreaterThanOrEqual(alarms.first?["when"] as? Double ?? 0, before, "it comes now, not in the past")
+        XCTAssertNil(try ask("startup.restore"))
+        ExtensionStartup.removed(owner: context.uniqueIdentifier, profileID: profile)
+    }
+
     func testAClickedMenuItemKeepsItsCheckmark() {
         var menus: [ExtensionStartup.Menu] = []
         let items: [[String: Any]] = [
