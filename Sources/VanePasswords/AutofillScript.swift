@@ -427,7 +427,8 @@ import vane
             });
           }
           if (!pw && !user) return null;
-          var result = { user: user, pass: pw, guess: guess };
+          // `sets`: a sign-up or a change, whose password is chosen here and not asked for.
+          var result = { user: user, pass: pw, guess: guess, sets: capture && (!!explicit.length || passwords.length > 1) };
           if (!user) result.linkedUser = linkedStepUser(result);
           // The one it replaces tells which saved login a change without a name is about.
           var old = capture && pw ? passwords.filter(function (el) { return el.value && el.value !== pw.value; }) : [];
@@ -668,7 +669,7 @@ import vane
           }
           if (!p.pass.value) return;
           offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess,
-            password: p.pass.value, current: p.current });
+            password: p.pass.value, current: p.current, sets: p.sets });
         }
         function offerCaptured(c) {
           var signature = c.token + '\\n' + c.account + '\\n' + c.password;
@@ -678,6 +679,7 @@ import vane
           var m = { account: c.account, password: c.password, attempt: lastOfferID, mainDocument: window === topWindow };
           if (c.current) m.current = c.current;
           if (c.guess) m.guess = true;
+          if (!c.sets) m.signIn = true;
           send(m);
         }
         credentialListener('submit', function (e) {
@@ -727,7 +729,7 @@ import vane
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
-            guess: p.guess, password: p.pass.value, current: p.current, at: Date.now() };
+            guess: p.guess, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           watch();
         }
         function settleFormless() {

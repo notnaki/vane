@@ -154,7 +154,8 @@ the HTTPS website, username and password, then explicitly Save or Update. Return
 typing in the page does not accept an offer. Submission is not proof that authentication
 succeeded; the offer says so. Visible `aria-invalid` credentials or an alert inside the
 submitted form (unless marked as a success) retract that attempt. Repeated unchanged submissions produce one offer.
-A password scrolled out of sight by the time its button is pressed still counts.
+A password scrolled out of sight by the time its button is pressed still counts. When the
+page a sign-in leads to asks for the password again, the offer to replace the saved one goes.
 A fetch-based form is captured on page exit only after a recent trusted submit-control
 activation or Enter in a credential field. A script-driven sign-in with no form (a
 type=button or role=button control, or a link that runs a script and says it signs in) is

@@ -557,7 +557,7 @@ import WebKit
             if PasswordChooser.dismiss(in: session.window) { return true }
             if session.store.palette != nil { return false }
             let onPage = session.store.keyboardOnPage
-            let offer = session.store.active?.pendingSave != nil
+            let offer = session.store.active?.pendingSave?.refused == false
             if session.store.findOpen {
                 // The save offer's fields do not answer Escape, so only Find's own may have it.
                 guard onPage || offer else { return false }

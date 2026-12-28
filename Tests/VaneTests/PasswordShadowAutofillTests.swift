@@ -474,6 +474,7 @@ import XCTest
             else { try await Task.sleep(for: .milliseconds(150)) }
             XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, saved.map { [$0] } ?? [])
             XCTAssertEqual(capture.messages.compactMap { $0["current"] as? String }, saved == nil ? [] : ["was"])
+            XCTAssertFalse(capture.messages.contains { $0["signIn"] != nil }, "A change is no sign-in")
         }
     }
 

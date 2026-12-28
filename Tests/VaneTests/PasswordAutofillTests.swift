@@ -1189,6 +1189,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             _ = try await js(web, "document.forms[0].requestSubmit()")
             try await wait { capture.messages.contains { $0["password"] != nil } }
             expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, "ada", fields)
+            expectEqual(capture.messages.last { $0["password"] != nil }?["signIn"] as? Bool, true, fields)
         }
     }
 

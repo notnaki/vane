@@ -3558,6 +3558,12 @@ package struct TitleReveal: Equatable, Sendable {
         // the chooser or the menu. The one exception is the same sign-in carrying on — the
         // password page after the username page where that account was picked.
         if body["ready"] as? Bool == true {
+            // The page a sign-in led to asks for the password again: the site refused the one sent.
+            if subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
+               (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
+               let sent = offer.signedInFrom, sent != readingDocumentGeneration, offer.origin == secureOrigin {
+                pendingSave?.refused = true
+            }
             guard subframe == nil, let target = body["target"] as? String,
                   body["mainDocument"] as? Bool == true, body["passwordOnly"] as? Bool == true,
                   let step = passwordStep, !step.awaitingNavigation, step.continuationAllowed,
@@ -3654,7 +3660,7 @@ package struct TitleReveal: Equatable, Sendable {
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,
                                attempt: body["attempt"] as? String, page: subframe?.page,
-                               replacing: body["current"] as? String, step: step)
+                               replacing: body["current"] as? String, step: step, signIn: body["signIn"] as? Bool == true)
     }
 
     @discardableResult
@@ -3678,9 +3684,11 @@ package struct TitleReveal: Equatable, Sendable {
     /// `page` is the top-level origin when the login was in a cross-origin frame: the offer
     /// is still for `origin`, the frame's own site, and lasts while the tab stays on `page`.
     /// `current` is the old password a change was sent with, and `step` the account a form
-    /// without a name may belong to when neither password names a saved one.
+    /// without a name may belong to when neither password names a saved one. `signIn`: the form
+    /// asked for a password, rather than for a new one.
     func offerSubmittedPassword(origin: PasswordOrigin, account: String, password: String, attempt: String?,
-                                page: PasswordOrigin? = nil, replacing current: String? = nil, step: String = "") {
+                                page: PasswordOrigin? = nil, replacing current: String? = nil, step: String = "",
+                                signIn: Bool = false) {
         let pageOrigin = page ?? origin
         guard !isPrivate, Passwords.offersSaving(profileID: profileID),
               !password.isEmpty, secureOrigin == pageOrigin,
@@ -3692,7 +3700,7 @@ package struct TitleReveal: Equatable, Sendable {
         let step = step.isEmpty && pendingSave?.origin == origin ? pendingSave?.account ?? "" : step
         passwordSaveReadTask?.cancel()
         let request = UUID()
-        let page = web, profile = profileID, reader = passwordReader
+        let page = web, profile = profileID, reader = passwordReader, document = readingDocumentGeneration
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
         followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil
@@ -3730,6 +3738,7 @@ package struct TitleReveal: Equatable, Sendable {
                 self.pendingSave = PendingSave(attempt: attempt, revision: revision, port: origin.port,
                     host: host, account: account, password: password, update: stored != nil,
                     page: pageOrigin == origin ? nil : pageOrigin)
+                if signIn { self.pendingSave?.signedInFrom = document }
             case .failure(let error):
                 self.passwordSaveProblem = error.localizedDescription
                 self.pendingSave = PendingSave(attempt: attempt, port: origin.port, host: host,

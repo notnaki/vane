@@ -285,6 +285,30 @@ private final class PasswordReadGate: @unchecked Sendable {
         XCTAssertNil(tab.pendingSave)
     }
 
+    /// "Wrong password", with the form again: the saved one is not offered away. A changed
+    /// password whose site then asks to sign in with it is.
+    func testASignInThatIsAskedForAgainDoesNotOfferToReplaceTheSavedPassword() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        for signIn in [true, false] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            tab.offerSubmittedPassword(origin: .init(host: "worker.invalid"), account: "ada", password: "mistyped",
+                                       attempt: "one", signIn: signIn)
+            let deadline = Date.now.addingTimeInterval(3)
+            while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(tab.pendingSave?.update, true)
+            XCTAssertEqual(tab.pendingSave?.refused, false)
+            try await show("https://worker.invalid/login", in: tab)
+            _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({ready:true,mainDocument:true,target:'a:password:b'}); 0")
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(tab.pendingSave?.refused, signIn)
+            XCTAssertEqual(tab.pendingSave?.account, "ada", "still who a try without a name is for")
+        }
+    }
+
     func testNewerSubmissionWinsWhileOldReadWaits() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()
