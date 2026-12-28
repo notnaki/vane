@@ -157,8 +157,9 @@ submitted form (unless marked as a success) retract that attempt. Repeated uncha
 A password scrolled out of sight by the time its button is pressed still counts.
 A fetch-based form is captured on page exit only after a recent trusted submit-control
 activation or Enter in a credential field. A script-driven sign-in with no form (a
-type=button or role=button control) is captured by a trusted press of a control after a
-filled password, or Enter in it, and offered only if the page hides within 10 seconds or
+type=button or role=button control, or a link that runs a script and says it signs in) is
+captured by a trusted press of a control after a filled password, or Enter in it, and
+offered only if the page hides within 10 seconds or
 the password field goes away (within 30 seconds) with no other password left on screen.
 Show/hide toggles (`aria-pressed`, or labelled show, hide, reveal), Cancel, Close, Back,
 "forgot", "reset" and "use SMS instead" controls, controls before the password and

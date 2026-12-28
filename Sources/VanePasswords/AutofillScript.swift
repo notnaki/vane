@@ -774,6 +774,9 @@ import vane
           if (button && button.form && button.type === 'submit') {
             activated = { form: button.form, at: Date.now() };
           } else button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
+          // ASP.NET and DotNetNuke sign in from a link, whose script sends the form with no submit event.
+          var link = !button && origin.closest && origin.closest('a[href^="javascript:"],a[href="#"],a:not([href])');
+          if (link && signsIn.test(labelOf(link))) button = link;
           if (button && signInControl(button)) activateFormless(button);
           // Going elsewhere with the password still there: that sign-in did not happen.
           else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); formless = null; }

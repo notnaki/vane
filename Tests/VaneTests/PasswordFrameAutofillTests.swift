@@ -434,11 +434,14 @@ import XCTest
     /// A form's own button: its page encrypts the password before the form is sent, or signs
     /// in from the click and never sends the form.
     func testFormButtonOffersWhatWasTypedWhenItWasPressed() async throws {
-        for handler in ["password.value='0123456789abcdef'", "event.preventDefault(); login.remove()"] {
+        // The last is ASP.NET's: a link whose script takes the form from there.
+        for (control, handler) in [("button", "password.value='0123456789abcdef'"), ("button", "event.preventDefault(); login.remove()"),
+                                   ("a href='javascript:void(0)'", "login.remove()")] {
+            let tag = String(control.prefix(while: { $0 != " " }))
             let (listener, port) = try await serve("""
                 <!doctype html><body style='margin:0'><form id=login onsubmit='event.preventDefault()'>
                 <input id=user autocomplete=username><input id=password type=password>
-                <button id=signin style='display:block;width:120px;height:30px'>Sign In</button></form>
+                <\(control) id=signin style='display:block;width:120px;height:30px'>Sign In</\(tag)></form>
                 <script>signin.onclick = event => { \(handler) }</script></body>
                 """)
             defer { listener.cancel() }
