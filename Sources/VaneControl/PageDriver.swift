@@ -565,8 +565,13 @@ import VaneTools
             }
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
             const line = [...target.getClientRects()].find(r => r.width && r.height) || b;
-            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
-                    line: [line.left, line.top, line.width, line.height], name: called(el) || (text ? '' : called(target))};
+            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
+                    line: onView(line), name: called(el) || (text ? '' : called(target))};
+          };
+          // A box on the web view, short of page zoom: a pinched page is larger there, and panned.
+          const onView = b => {
+            const v = visualViewport;
+            return [(b.left - v.offsetLeft) * v.scale, (b.top - v.offsetTop) * v.scale, b.width * v.scale, b.height * v.scale];
           };
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.
@@ -578,7 +583,7 @@ import VaneTools
           const seen = el => small(el.getBoundingClientRect()) && el.labels?.[0] || el;
           const place = el => {
             const b = seen(el).getBoundingClientRect();
-            return {line: small(b) ? null : [b.left, b.top, b.width, b.height], name: called(el)};
+            return {line: small(b) ? null : onView(b), name: called(el)};
           };
           const aim = sel => {
             const el = find(sel);
@@ -1189,13 +1194,13 @@ import VaneTools
             try sameDocument(first["doc"] as? String, found?["doc"] as? String ?? "")
         }
         guard let point = found,
-              let x = point["x"] as? Double, let y = point["y"] as? Double,
+              let line = point["line"] as? [Double], line.count == 4,
               let doc = point["doc"] as? String else {
             throw ControlError("page_error", "no position for that element")
         }
         show(point, web, verb, pressed: presses)
-        let zoom = web.pageZoom
-        return (web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil), doc)
+        let zoom = web.pageZoom, x = (line[0] + line[2] / 2) * zoom, y = (line[1] + line[3] / 2) * zoom
+        return (web.convert(NSPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil), doc)
     }
 
     /// Points at an element that is about to be used without a click.
