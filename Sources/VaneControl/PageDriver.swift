@@ -1216,8 +1216,8 @@ import VaneTools
         try Task.checkCancellation()
         guard let whole, let drawn = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let box = try await js(web, """
-                const b = V.find(sel).getBoundingClientRect();
-                return [b.left + scrollX, b.top + scrollY, b.width, b.height];
+                const b = V.find(sel).getBoundingClientRect(), v = visualViewport;
+                return [b.left + v.pageLeft - v.offsetLeft, b.top + v.pageTop - v.offsetTop, b.width, b.height];
                 """, ["sel": selector]) as? [Double], box.count == 4 else { return nil }
         let x = CGFloat(drawn.width) / whole.size.width * web.pageZoom, y = CGFloat(drawn.height) / whole.size.height * web.pageZoom
         return drawn.cropping(to: CGRect(x: box[0] * x, y: box[1] * y, width: box[2] * x, height: box[3] * y))

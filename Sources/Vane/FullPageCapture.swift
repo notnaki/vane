@@ -35,7 +35,9 @@ extension PageCapture {
                           height: max(web.bounds.height, dimensions[1] * zoom))
         guard let scale = captureScale(for: size, backing: web.window?.backingScaleFactor ?? 2) else { throw Failure.tooLarge }
         let configuration = WKPDFConfiguration()
-        configuration.rect = CGRect(origin: .zero, size: size)
+        // A pinched page is laid out in the PDF at its magnified size; the drawing below brings it back.
+        let pinch = web.magnification
+        configuration.rect = CGRect(x: 0, y: 0, width: size.width * pinch, height: size.height * pinch)
         let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             web.createPDF(configuration: configuration) { continuation.resume(with: $0) }
         }
