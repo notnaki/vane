@@ -17,6 +17,11 @@ import UniformTypeIdentifiers
     package var insertionPoint = CGPoint(x: 120, y: 140)
     package init(_ repository: EaselStore) { self.repository = repository; selected = repository.boards.first?.id }
     package var board: EaselBoard? { selected.flatMap(repository.board) }
+    /// The board as the edits still being saved leave it, for the editor to show: what was
+    /// dropped, drawn or typed must not go back for as long as the write takes.
+    package var shown: EaselBoard? { unsaved ?? board }
+    @Published private var unsaved: EaselBoard?
+    private var unsavedEdits = 0
     @discardableResult package func perform(_ work: () throws -> Void) -> Bool {
         do { try work(); return true } catch { message = error.localizedDescription; return false }
     }
@@ -45,13 +50,22 @@ import UniformTypeIdentifiers
                                          _ change: @escaping @MainActor (inout EaselBoard) -> Void) -> Bool {
         if repository.background {
             guard selected != nil else { return false }
-            return performAsync { [self] in
+            let accepted = performAsync { [self] in
+                defer {
+                    unsavedEdits -= 1
+                    if unsavedEdits == 0 { unsaved = nil }
+                }
                 do {
                     guard let selected else { throw EaselStore.Failure.missing }
                     try await repository.mutateAsync(selected, merging: merging, change)
                 } catch { failed?(); throw error }
                 pruneLiveItems()
             }
+            if accepted {
+                unsavedEdits += 1   // before the work above, which starts on a later turn
+                if var next = shown { change(&next); unsaved = next }
+            }
+            return accepted
         }
         guard var board else { return false }
         change(&board)

@@ -128,7 +128,7 @@ private struct EaselEditor: View {
     @State private var viewport = CGPoint.zero
     @FocusState private var canvasFocused: Bool
     @FocusState private var titleFocused: Bool
-    private var board: EaselBoard { repository.board(boardID) ?? EaselBoard() }
+    private var board: EaselBoard { session.shown ?? EaselBoard() }
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView([.horizontal, .vertical]) {
