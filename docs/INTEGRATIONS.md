@@ -482,7 +482,7 @@ The extension's tabs sit next to Elements and Console.
   `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do; it hears the page's full address only on sites the extension has access to. The proxy is in place before the first page of a launch and while the extension updates. Pages wait until a PAC script has been read, and links open in Vane rather than in a site's Dock app while an extension's proxy is on. Site icons, link previews, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates, Chrome Web Store downloads, the Wi-Fi sign-in check and filter lists don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
-- **Embedded frames** can't use the camera, microphone, location or notifications.
+- **Embedded frames** can't use location or notifications, nor, from another site, the camera or microphone.
 - **Web notifications** come from open pages only. A page can use `new Notification` or
   `registration.showNotification`, but notifications from inside a service worker,
   `notificationclick` and Push (`PushManager`) aren't available, so a closed site

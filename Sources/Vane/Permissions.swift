@@ -304,13 +304,22 @@ import WebKit
             ?? TabShareHooks.prompt(window)
     }
 
+    /// The page, and for camera and microphone also a frame of the page's own origin: it can do
+    /// all the page can, and Zoom runs its whole meeting in one.
+    private static func mayAsk(_ type: Kind, frame: WKFrameInfo, top: WKSecurityOrigin) -> Bool {
+        if frame.isMainFrame { return true }
+        let own = frame.securityOrigin
+        return type.devices.isSubset(of: [.camera, .microphone]) && !own.host.isEmpty
+            && own.protocol == top.protocol && own.host == top.host && own.port == top.port
+    }
+
     /// Capture public lifecycle identity synchronously at the delegate boundary. A
     /// WKFrameInfo exposes no original document ID or exhaustive subframe destruction
-    /// notifications, so embedded requests cannot safely enter our saved policy.
+    /// notifications, so another origin's embedded requests cannot safely enter our saved policy.
     package static func handle(origin: WKSecurityOrigin, frame: WKFrameInfo, type: Kind,
                        tab: Tab, web: WKWebView,
                        completion: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        guard frame.isMainFrame, let window = web.window, tab.existingWeb === web else { completion(.deny); return }
+        guard mayAsk(type, frame: frame, top: origin), let window = web.window, tab.existingWeb === web else { completion(.deny); return }
         let generation = tab.permissionGeneration
         Task { @MainActor in
             completion(await decide(origin: origin, frame: frame, type: type, tab: tab, web: web,

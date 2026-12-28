@@ -37,7 +37,8 @@ import VaneCore
     private weak var tab: Tab?
     private weak var web: WKWebView?
     private weak var window: NSWindow?
-    private let frame: WKFrameInfo
+    /// nil, the main frame, for a frame of the page's own: what it is granted lasts as long as the page.
+    private let frame: WKFrameInfo?
     private let generation: UInt
     private let token: String
     let scope: SitePermissions.Scope
@@ -45,7 +46,7 @@ import VaneCore
     /// say so here: `evaluateJavaScript` runs as a user gesture itself.
     let clicked: Bool
 
-    private init(tab: Tab, web: WKWebView, window: NSWindow, frame: WKFrameInfo,
+    private init(tab: Tab, web: WKWebView, window: NSWindow, frame: WKFrameInfo?,
                  scope: SitePermissions.Scope, generation: UInt, token: String, clicked: Bool) {
         self.tab = tab; self.web = web; self.window = window; self.frame = frame
         self.scope = scope; self.generation = generation; self.token = token; self.clicked = clicked
@@ -53,13 +54,14 @@ import VaneCore
 
     static func capture(tab: Tab, web: WKWebView, topOrigin: WKSecurityOrigin,
                         frame: WKFrameInfo, generation: UInt, window: NSWindow) async -> SitePermissionDocument? {
-        guard frame.isMainFrame, frame.webView === web, tab.existingWeb === web,
+        let main: WKFrameInfo? = frame.isMainFrame ? frame : nil
+        guard frame.webView === web, tab.existingWeb === web,
               tab.permissionGeneration == generation, web.window === window, window.isVisible, !web.isOutOfSight,
               let top = scope(topOrigin, tab: tab), top == SitePermissions.scope(for: tab),
               let requesting = scope(frame.securityOrigin, tab: tab), requesting == top,
-              let snapshot = await snapshot(web, frame: frame), snapshot.alive,
-              URL(page: snapshot.href) == frame.request.url else { return nil }
-        let document = SitePermissionDocument(tab: tab, web: web, window: window, frame: frame,
+              let snapshot = await snapshot(web, frame: main), snapshot.alive,
+              main == nil || URL(page: snapshot.href) == frame.request.url else { return nil }
+        let document = SitePermissionDocument(tab: tab, web: web, window: window, frame: main,
                                               scope: requesting, generation: generation, token: snapshot.token,
                                               clicked: snapshot.clicked)
         return document.ownerIsCurrent ? document : nil
@@ -82,7 +84,7 @@ import VaneCore
     }
 
     private struct Snapshot: Decodable { let token: String; let href: String; let alive: Bool; let clicked: Bool }
-    private static func snapshot(_ web: WKWebView, frame: WKFrameInfo) async -> Snapshot? {
+    private static func snapshot(_ web: WKWebView, frame: WKFrameInfo?) async -> Snapshot? {
         let value: String? = await withCheckedContinuation { continuation in
             web.evaluateJavaScript("JSON.stringify({...globalThis.__vanePermissionDocument, href: location.href})",
                                    in: frame, in: world) { result in

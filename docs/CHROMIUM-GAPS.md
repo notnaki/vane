@@ -63,10 +63,10 @@ real boards, keyboards, instruments or Bluetooth gear. If your device doesn't wo
 | Turning off single static rules (`updateStaticRules`) | WebKit can only turn whole rulesets on and off. Vane refuses per-rule changes rather than pretend. |
 | `webNavigation` events for sites without host access | WebKit reports a navigation only to extensions with access to that site; Chrome needs just the `webNavigation` permission. An extension that searches with `chrome.search` hears about the results page only if it has access to the search engine's site. |
 
-**Camera and microphone in embedded frames** are blocked on purpose, as are location
-and notifications. WebKit doesn't give Vane a reliable way to tell which embedded page
+**Camera and microphone in frames from another site** are blocked on purpose, as are location
+and notifications in every frame. WebKit doesn't give Vane a reliable way to tell which embedded page
 asked, so Vane refuses rather than guess. Calling sites that ask from their own page,
-like Google Meet, aren't affected.
+like Google Meet and Zoom, aren't affected.
 
 **Tab groups** (`chrome.tabGroups`) are folders in Today, in the Space a window shows.
 Every window showing the same Space shares its tabs and folders, so moving a group to
