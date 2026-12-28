@@ -153,7 +153,7 @@ A form submission can produce an unverified save/update offer. Click Review to c
 the HTTPS website, username and password, then explicitly Save or Update. Return while
 typing in the page does not accept an offer. Submission is not proof that authentication
 succeeded; the offer says so. Visible `aria-invalid` credentials or an alert inside the
-submitted form retract that attempt. Repeated unchanged submissions produce one offer.
+submitted form (unless marked as a success) retract that attempt. Repeated unchanged submissions produce one offer.
 A password scrolled out of sight by the time its button is pressed still counts.
 A fetch-based form is captured on page exit only after a recent trusted submit-control
 activation or Enter in a credential field. A script-driven sign-in with no form (a

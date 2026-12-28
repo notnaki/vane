@@ -281,6 +281,18 @@ import XCTest
         try await wait { attempts().count == 3 }
     }
 
+    /// "Password changed" above the form that changed it, as Bootstrap marks it.
+    func testAnAlertThatSaysItWorkedKeepsTheOffer() async throws {
+        let (web, capture) = try await fixture("<form id=login><p id=note class='alert alert-success' role=alert></p><input type=password autocomplete=new-password value=fresh></form>")
+        _ = try await js(web, "(f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)")
+        try await wait { capture.messages.contains { $0["attempt"] != nil } }
+        _ = try await js(web, "note.textContent='Password changed'")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(capture.messages.contains { $0["rejectedAttempt"] != nil })
+        _ = try await js(web, "note.className='alert alert-danger'; note.textContent='Too short'")
+        try await wait { capture.messages.contains { $0["rejectedAttempt"] != nil } }
+    }
+
     /// A sign-in page that fades in on load changes only a style, which nothing observes.
     func testFocusedUsernameRevealedByLoadIsAnnounced() async throws {
         let form = "<form><input id=username autocomplete=username></form><script>username.focus()</script>"

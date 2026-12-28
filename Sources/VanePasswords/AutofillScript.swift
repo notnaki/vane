@@ -881,7 +881,9 @@ import vane
         // One discovery pass after a burst also avoids searching nested additions twice.
         function shownErrors(form) {
           return new Map(deepQuery(form, 'input[aria-invalid="true"],[role="alert"]').filter(function (el) {
-            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
+            // Bootstrap, Material UI and Chakra say "Password changed" as an alert too.
+            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) :
+              el.textContent.trim() && !/success/i.test(el.getAttribute('class') + ' ' + el.getAttribute('data-status')));
           }).map(function (el) { return [el, el.localName === 'input' ? '' : el.textContent.trim()]; }));
         }
         function rejectFailedAttempt() {
