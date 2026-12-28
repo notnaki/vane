@@ -183,6 +183,12 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("GUIDE")); XCTAssertTrue(text.contains("EXAMPLE")); XCTAssertFalse(text.contains("SIDEBAR"))
     }
+    /// WIRED and The New Yorker as they are today: all but the first paragraphs have the class.
+    func testParagraphsMarkedForSearchEnginesAsPaidStay() async throws {
+        let result = try await extraction("<article><div class='body__inner-container'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p><p class='paywall'>THIRD \(prose)</p></div></article>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("FIRST") && text.contains("SECOND") && text.contains("THIRD"), text)
+    }
     func testNavigationDuringReaderEntryDoesNotReplaceDestination() async throws {
         TestEnvironment.prepare(); WebKitStartup.prepare()
         let tab = Tab(isPrivate: true)

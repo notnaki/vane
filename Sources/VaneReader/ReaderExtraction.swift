@@ -416,10 +416,11 @@ extension Reader {
         if (json.length > \#(payloadLimit) || encoder.encode(json).length > \#(payloadLimit)) throw new Error('Reader article is too large');
         return json;
       }
-      var BAD = /combx|comment|com-|contact|foot|masthead|outbrain|promo|related|scroll|shoutbox|sidebar|sponsor|shopping|widget|nav|menu|share|social|banner|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert|recirc|teaser|paywall|\bads?\b/i;
+      var BAD = /combx|comment|com-|contact|foot|masthead|outbrain|promo|related|scroll|shoutbox|sidebar|sponsor|shopping|widget|nav|menu|share|social|banner|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert|recirc|teaser|\bads?\b/i;
       // Broad layout words such as scroll/content are scoring signals, not deletion
       // rules. Hard deletion is reserved for clear furniture tokens and semantic tags.
-      var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|paywall|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
+      // Not `paywall`: search engines ask for that class on the article's own paragraphs.
+      var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
       // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
