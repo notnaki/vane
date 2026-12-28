@@ -653,28 +653,34 @@ import WebKit
         let path = safari?.key ?? (existing?.value.store == nil ? existing?.key : nil)
             ?? "/icloud-extension/" + package.identity.lowercased()
         try checkProfile(profile)
+        // On here, and approved for all this version needs: it stays on, as in any other update.
+        let required = ExtensionAccess(ext), disabledKey = ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile)
+        let isOn = safari == nil && existing?.key == path && !(defaults.stringArray(forKey: disabledKey) ?? []).contains(path)
+        let approved = ExtensionConsent.saved(for: URL(fileURLWithPath: path), profileID: profile, in: defaults)
+        let staysOn: Bool = isOn && (approved.map { required.additions(over: $0).isEmpty } ?? false)
         if updatesOwners { try ExtensionHost.prepareICloudImport(profileID: profile, identity: existing?.value.identity ?? package.identity) }
         var record = ExtensionCodeStore.Record(identity: existing?.value.identity ?? package.identity, revision: stage.revision,
             sourcePath: safari?.appPath ?? stage.url.path,
             name: ext.displayName ?? "Synced extension", version: ext.version ?? "Unknown", summary: ext.displayDescription ?? "",
-            required: ExtensionAccess(ext), optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)),
+            required: required, optional: ExtensionAccess(permissions: Set(ext.optionalPermissions.map(\.rawValue)),
                 sites: Set(ext.optionalPermissionMatchPatterns.map(\.string))), compatibility: ExtensionDiagnostics.limitations(manifest, extension: ext),
             safari: safari, iCloudIdentity: package.identity, iCloudStoreID: package.storeID)
         // The receiving device owns the web origin and installation order, not the sender.
         record.usesSafariWebExtensionScheme = existing == nil ? safari == nil : existing?.value.usesSafariWebExtensionScheme
         record.storeHostSuffix = existing?.value.storeHostSuffix
         record.installedAt = existing == nil ? Date() : existing?.value.installedAt
+        if staysOn { record.integratedCapabilities = existing?.value.integratedCapabilities }
         if let existing, existing.key != path {
             records.removeValue(forKey: existing.key)
             try checkProfile(profile)
             ExtensionConsent.remove(for: URL(fileURLWithPath: existing.key), profileID: profile, in: defaults)
         }
         records[path] = record
-        var disabled = Set(defaults.stringArray(forKey: ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile)) ?? [])
-        disabled.insert(path)
+        var disabled = Set(defaults.stringArray(forKey: disabledKey) ?? [])
+        if staysOn { disabled.remove(path) } else { disabled.insert(path) }
         try checkProfile(profile)
-        defaults.set(disabled.sorted(), forKey: ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile))
-        ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profile, in: defaults)
+        defaults.set(disabled.sorted(), forKey: disabledKey)
+        if !staysOn { ExtensionConsent.remove(for: URL(fileURLWithPath: path), profileID: profile, in: defaults) }
         guard defaults.synchronize() else { throw ICloudFailure.storage("The inactive extension could not be saved. Pending iCloud changes have been retained.") }
         try checkProfile(profile)
         try store.save(records)
@@ -682,7 +688,10 @@ import WebKit
         if let existing, existing.key != path {
             ExtensionHost.retireICloudPath(existing.key, replacingWith: path, identity: record.identity, profile: profile, defaults: defaults)
         }
-        if updatesOwners { try ExtensionHost.reloadICloudInstallations(profileID: profile) }
+        if updatesOwners {
+            try ExtensionHost.reloadICloudInstallations(profileID: profile)
+            if staysOn { ExtensionHost.running(for: profile)?.begin(path) }
+        }
     }
 
     private func removePackage(_ itemID: String, profile: UUID) async throws {

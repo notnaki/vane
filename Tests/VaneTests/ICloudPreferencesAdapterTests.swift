@@ -211,6 +211,31 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
+    /// Every update made on the Mac it came from turned the extension off here.
+    @MainActor func testASyncedExtensionStaysOnThroughAnUpdateThatAsksForNothingMore() async throws {
+        try await fixture { root, defaults, profile in
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let store = ExtensionCodeStore(profileID: profile, directory: root)
+            let identity = UUID().uuidString, off = ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile)
+            try await adapter.apply([packageItem(profile: profile, identity: identity)], deleted: [], enabled: [.extensions])
+            let first = try XCTUnwrap(store.records().first)
+            let source = URL(fileURLWithPath: first.key)
+            XCTAssertEqual(defaults.stringArray(forKey: off), [first.key])
+            // Turned on, with its access approved.
+            defaults.set([String](), forKey: off)
+            try ExtensionConsent.save(first.value.required, for: source, profileID: profile, in: defaults)
+            try await adapter.apply([packageItem(profile: profile, identity: identity, code: "update")], deleted: [], enabled: [.extensions])
+            XCTAssertNotEqual(try store.records()[first.key]?.revision, first.value.revision)
+            XCTAssertEqual(defaults.stringArray(forKey: off), [])
+            XCTAssertEqual(ExtensionConsent.saved(for: source, profileID: profile, in: defaults), first.value.required)
+            // One that asks for more waits for the person.
+            try await adapter.apply([packageItem(profile: profile, identity: identity, code: "more", permissions: #""storage","tabs""#)],
+                                    deleted: [], enabled: [.extensions])
+            XCTAssertEqual(defaults.stringArray(forKey: off), [first.key])
+            XCTAssertNil(ExtensionConsent.saved(for: source, profileID: profile, in: defaults))
+        }
+    }
+
     @MainActor func testDamagedAndTraversalPackagesAreRejectedBeforeInstallation() async throws {
         try await fixture { root, defaults, profile in
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
@@ -303,8 +328,8 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
     }
 
     @MainActor private func packageItem(profile: UUID, identity: String = UUID().uuidString,
-                                        code: String = "remote code") throws -> ICloudItem {
-        let resources = ["manifest.json": Data(#"{"manifest_version":3,"name":"Portable","version":"1","permissions":["storage"]}"#.utf8),
+                                        code: String = "remote code", permissions: String = #""storage""#) throws -> ICloudItem {
+        let resources = ["manifest.json": Data(#"{"manifest_version":3,"name":"Portable","version":"1","permissions":[\#(permissions)]}"#.utf8),
                          "code.js": Data(code.utf8)]
         let package = ICloudPreferencesAdapter.ExtensionPackage(identity: identity.lowercased(), resources: resources,
             digests: resources.mapValues { ICloudIdentity.digest(String(decoding: $0, as: UTF8.self)) }, safari: nil, storeID: nil)
