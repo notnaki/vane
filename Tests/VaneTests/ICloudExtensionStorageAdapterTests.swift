@@ -171,6 +171,22 @@ import VaneCore
         }
     }
 
+    /// Added from the Web Store beside the copy iCloud sent, or removed and added again.
+    func testAnotherInstallationKeepsTheSyncedValues() async throws {
+        try await fixture { root, profile, owner in
+            let ns = namespace(profile), adapter = try await owner.adapter(root), session = Session()
+            session.values = ["theme": try json("dark")]
+            owner.install(ns, active: session)
+            let before = try await adapter.capture([.extensionSyncData])
+            XCTAssertEqual(before, [try item(ns, "theme", "dark")])
+            owner.installations = []
+            owner.active = [:]
+            owner.install(ns)
+            let after = try await adapter.capture([.extensionSyncData])
+            XCTAssertEqual(after, before)
+        }
+    }
+
     func testFirstApprovedActivationAppliesRemoteOverDefaultsAndPreservesUnrelatedKeys() async throws {
         try await fixture { root, profile, owner in
             let ns = namespace(profile), adapter = try await owner.adapter(root)

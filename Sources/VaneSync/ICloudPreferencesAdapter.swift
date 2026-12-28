@@ -670,6 +670,10 @@ import WebKit
         record.storeHostSuffix = existing?.value.storeHostSuffix
         record.installedAt = existing == nil ? Date() : existing?.value.installedAt
         if staysOn { record.integratedCapabilities = existing?.value.integratedCapabilities }
+        if safari == nil {
+            record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: existing?.value,
+                for: record.required, optional: record.optional)
+        }
         if let existing, existing.key != path {
             records.removeValue(forKey: existing.key)
             try checkProfile(profile)
@@ -690,7 +694,13 @@ import WebKit
         }
         if updatesOwners {
             try ExtensionHost.reloadICloudInstallations(profileID: profile)
-            if staysOn { ExtensionHost.running(for: profile)?.begin(path) }
+            let host = ExtensionHost.running(for: profile)
+            // The user scripts it registered go with the old version, as in any other update.
+            if let host, existing?.value.version != record.version {
+                let kept = host.userScripts.saved(path)
+                if !kept.scripts.isEmpty { try host.userScripts.save(path, scripts: [], worlds: kept.worlds) }
+            }
+            if staysOn { host?.begin(path) }
         }
     }
 
