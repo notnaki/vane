@@ -652,7 +652,7 @@ import Foundation
             // Once an hour all the same, for anything an apply could not finish.
             let revision = await journal.revision
             let idle = settled.map { $0.revision == revision && $0.enabled == enabled && abs($0.at.timeIntervalSinceNow) < 3600 } == true
-                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && pending.isEmpty
+                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && (pending.isEmpty || result.unsent != nil)
             var whole = true
             if !idle {
                 // Include edits made while the network was awaiting its response before
@@ -717,11 +717,12 @@ import Foundation
                 }
             }
             guard admitted(token) else { return }
-            lastSuccess = .now; defaults.set(lastSuccess, forKey: "icloud.lastSuccess")
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
             let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
             if pendingExtensions > 0 || !whole { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
+            if let unsent = result.unsent { throw unsent }
+            lastSuccess = .now; defaults.set(lastSuccess, forKey: "icloud.lastSuccess")
             status = pendingExtensions > 0
                 ? "Library synced; data for \(pendingExtensions) extension(s) awaits local activation"
                 : local.isEmpty ? "Your selected data is up to date"

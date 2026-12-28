@@ -327,8 +327,15 @@ public enum ICloudAccountChangeAdmission {
             return (outgoing, false)
         }
         try check(ticket)
-        var sent = ICloudBackendExchange(received: [], acknowledged: [], state: fetched.state)
-        if !outgoing.isEmpty { sent = try await backend.send(outgoing, enabled: active, epochs: current) }
+        var sent = ICloudBackendExchange(received: [], acknowledged: [], state: fetched.state), unsent: ICloudFailure?
+        if !outgoing.isEmpty {
+            // Full, iCloud takes nothing until there is room: what the other devices sent before
+            // comes in all the same.
+            do { sent = try await backend.send(outgoing, enabled: active, epochs: current) }
+            catch where Self.isFull(error) {
+                unsent = .unavailable("Your iCloud storage is full, so changes made here aren’t sent to your other devices. They stay here, and are sent once there is room.")
+            }
+        }
         try check(ticket)
         let backendState = sent.state ?? fetched.state
         let finalState = try await worker.perform { try JSONEncoder().encode(State(account: identity, backend: backendState)) }
@@ -338,8 +345,12 @@ public enum ICloudAccountChangeAdmission {
         var exchanged = ICloudExchange(received: (fetched.received + sent.received).filter { active.contains($0.category) },
                               acknowledged: sent.acknowledged, state: finalState, reset: reset.union(changed), epochs: finalEpochs,
                               modified: fetched.modified.merging(sent.modified, uniquingKeysWith: max))
-        exchanged.complete = !partial
+        exchanged.complete = !partial; exchanged.unsent = unsent
         return exchanged
+    }
+    static func isFull(_ error: any Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        return error.code == .quotaExceeded || error.partialErrorsByItemID?.values.contains { ($0 as? CKError)?.code == .quotaExceeded } == true
     }
     private func check(_ ticket: UInt64) throws {
         guard ticket == generation else { throw ICloudFailure.unavailable("iCloud choices changed. Pending work has been kept.") }
@@ -762,6 +773,8 @@ public enum ICloudAccountChangeAdmission {
                     guard let server = error.serverRecord, server.recordID == record.recordID else { throw error }
                     confirmed.append(server)
                 }
+                // iCloud is full: sent with the next exchange, as every one is.
+                catch let error as CKError where error.code == .quotaExceeded { continue }
             }
             let confirmations = confirmed
             let decoded = try await worker.perform {
