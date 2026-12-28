@@ -1,5 +1,6 @@
 import AppKit
 import vane
+import VaneCore
 import SwiftUI
 
 @MainActor final class CaptureResultState: ObservableObject {
@@ -49,7 +50,7 @@ struct CaptureActionMenu: View {
             rows += boards.map { Item(id: $0.id.uuidString, title: $0.title.isEmpty ? "Untitled Easel" : $0.title,
                 icon: "scribble.variable", group: 2, action: .easel($0.id)) }
         }
-        return rows.filter { state.query.isEmpty || $0.title.localizedStandardContains(state.query) }
+        return rows.filter { TextMatch.hasWords(of: state.query, in: [$0.title]) }
     }
     private var listHeight: CGFloat {
         let separators = max(0, Set(items.map(\.group)).count - 1)

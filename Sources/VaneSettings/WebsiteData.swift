@@ -2,6 +2,7 @@ import Foundation
 import WebKit
 import SwiftUI
 import vane
+import VaneCore
 import VaneTools
 
 /// Records remain attached to the store which fetched them. Names are WebKit's site groups,
@@ -155,8 +156,7 @@ enum WebsiteDataCategory {
     }
 
     var filteredEntries: [WebsiteDataEntry] {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        entries.filter { TextMatch.hasWords(of: query, in: [$0.name]) }
     }
     var selectedEntry: WebsiteDataEntry? { entries.first { $0.name == selectedName } }
     var canClear: Bool { !isBusy && selectedEntry.map { !$0.types.intersection(selectedTypes).isEmpty } == true }

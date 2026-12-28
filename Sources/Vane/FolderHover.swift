@@ -1,4 +1,5 @@
 import SwiftUI
+import VaneCore
 
 /// Arc's collapsed-folder hover: a search field over the folder's tabs, each with when it
 /// was last visited. Opens beside the row in the favourite preview's child panel, so the
@@ -27,8 +28,7 @@ struct FolderHoverList: View {
 
     static let rowHeight: CGFloat = 36
     nonisolated static func matches(_ titles: [String], _ query: String) -> [Int] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return titles.indices.filter { q.isEmpty || titles[$0].localizedCaseInsensitiveContains(q) }
+        titles.indices.filter { TextMatch.hasWords(of: query, in: [titles[$0]]) }
     }
 
     private var shown: [Tab] {

@@ -27,4 +27,14 @@ final class ChromeMenuTests: XCTestCase {
         }
         XCTAssertEqual(selection, 1)
     }
+
+    /// Typed "i" is the first letter of "Import" and "İş" in any region, and "s" that of "Şarkılar".
+    func testTypeaheadIgnoresAccentsAndTheRegionsOwnCapitals() {
+        let titles = ["Import", "Şarkılar", "IŞIK"]
+        for (typed, index) in [("i", 0), ("ı", 0), ("s", 1), ("ışık", 2), ("isik", 2)] {
+            var search = ChromeMenuTypeahead()
+            XCTAssertEqual(search.match(typed, at: 1, titles: titles, current: nil), index, typed)
+            XCTAssertEqual(FolderHoverList.matches(titles, typed).first, index, typed)
+        }
+    }
 }

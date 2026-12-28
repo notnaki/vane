@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VaneCore
 
 /// In-window chrome menus share a solid surface, independent of the macOS menu theme.
 /// The menu bar and WebKit's page menus still belong to their respective responders.
@@ -67,8 +68,9 @@ struct ChromeMenuTypeahead {
         if !cycling { prefix += text }
         lastTime = time
         let start = extending ? (current ?? 0) : (current ?? -1) + 1
+        let typed = TextMatch.fold(prefix)
         return (0..<titles.count).map { (start + $0) % titles.count }.first {
-            titles[$0].range(of: prefix, options: [.anchored, .caseInsensitive], locale: .current) != nil
+            TextMatch.fold(titles[$0]).hasPrefix(typed)
         } ?? current
     }
 }
