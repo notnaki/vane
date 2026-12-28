@@ -517,6 +517,29 @@ import XCTest
         XCTAssertEqual(result, #"[[[2,{"resourceTypes":["script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
     }
 
+    func testARuleForOneTabOrOneKindOfResponseNeverActsOnEveryPage() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3})},
+              declarativeNetRequest: {updateDynamicRules: options => options}
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let kept = js.evaluateScript(#"""
+            const responseHeaders = [{header: 'content-type', values: ['text/x-bibtex*']}], tabIds = [4];
+            const conditions = [
+              {regexFilter: '.*', responseHeaders}, {regexFilter: '^https?://', tabIds}, {tabIds}, {urlFilter: '|http*', tabIds},
+              {regexFilter: '.*'}, {urlFilter: '|https://a.test/', tabIds}, {regexFilter: String.raw`\.user\.css$`, responseHeaders},
+              {requestDomains: ['a.test'], responseHeaders}, {tabIds: [-1]}, {tabIds: []}
+            ];
+            const addRules = conditions.map((condition, i) => ({id: i + 1, action: {type: 'block'}, condition}));
+            String(chrome.declarativeNetRequest.updateDynamicRules({addRules}).addRules.map(rule => rule.id));
+            """#)?.toString()
+        XCTAssertEqual(kept, "5,6,7,8,9,10")
+    }
+
     func testStartupObservesChainedRuleUpdatesWithoutReplacingPromises() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }

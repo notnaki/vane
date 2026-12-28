@@ -1319,6 +1319,20 @@ import vane
                     condition?.excludedResourceTypes !== undefined ||
                     !Array.isArray(types) || !types.length || !types.every(type => unmatchedResourceTypes.has(type));
                 };
+                // WebKit ignores `tabIds` and `responseHeaders`, so a rule that names a tab or a kind of
+                // response but no address would act on every page: Zotero's import rules sent each one to
+                // Zotero's own page.
+                // ponytail: one that names an address, or the extension's own requests (tab -1), still goes
+                // through, for that address in every tab.
+                const actsOnEveryPage = rule => {
+                  const {tabIds, responseHeaders, urlFilter, regexFilter, requestDomains, initiatorDomains, domains} = rule?.condition ?? {};
+                  const forTabs = Array.isArray(tabIds) && tabIds.length > 0 && !tabIds.includes(-1);
+                  const forResponses = Array.isArray(responseHeaders) && responseHeaders.length > 0;
+                  if (!forTabs && !forResponses || requestDomains || initiatorDomains || domains) return false;
+                  if (regexFilter === undefined) return /^\|?(https?)?[:/*|]*$/.test(urlFilter ?? '');
+                  try { return ['http://a.test/', 'https://b.example/c?d=1'].every(url => new RegExp(regexFilter).test(url)); }
+                  catch { return false; }
+                };
                 const matchableTypes = rule => {
                   const condition = rule?.condition, types = condition?.resourceTypes;
                   if (condition?.excludedResourceTypes !== undefined || !Array.isArray(types)) return rule;
@@ -1347,7 +1361,7 @@ import vane
                   const update = rules[key].bind(rules);
                   Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
                     if (Array.isArray(args[0]?.addRules)) {
-                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).flatMap(webKitRules)};
+                      args[0] = {...args[0], addRules: args[0].addRules.filter(rule => canMatch(rule) && !actsOnEveryPage(rule)).flatMap(webKitRules)};
                     }
                     if (Array.isArray(args[0]?.removeRuleIds)) args[0] = {...args[0], removeRuleIds: withParts(args[0].removeRuleIds)};
                     return trackUpdate(update(...args));
