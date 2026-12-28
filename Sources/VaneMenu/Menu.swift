@@ -694,7 +694,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         Standard.item("About Vane"),
         // The loud check: it answers even when there is nothing to say, and it runs however
         // recently the background one did. See Updater.swift.
-        item("Check for Updates…", "") { UpdaterHooks.check(false) },
+        // It answers with a toast, which only a browser window draws: one is opened when there is none.
+        item("Check for Updates…", "") {
+            _ = (Windows.current ?? Windows.openIfNone())?.shown
+            UpdaterHooks.check(false)
+        },
         .separator(),
         item(.settings) { SettingsWindow.show() },
         .separator(),
