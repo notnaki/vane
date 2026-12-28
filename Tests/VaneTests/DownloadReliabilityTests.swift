@@ -116,6 +116,23 @@ import XCTest
         }
     }
 
+    func testAfterACrashOnlyAFileCutShortIsRemoved() throws {
+        for (total, owned, kept) in [(Int64(100), true, false), (100, false, true), (3, true, true), (0, true, true)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let file = root.appendingPathComponent("report.pdf")
+            try Data([1, 2, 3]).write(to: file)
+            var record = Downloads.Record(name: "report.pdf", destination: file,
+                source: URL(string: "https://example.invalid/file"), total: total, received: 3, state: "running", sourceMethod: "GET")
+            record.partialIdentity = owned ? Downloads.FileIdentity.at(file) : nil
+            try JSONEncoder().encode([record]).write(to: Downloads.listURL(for: ProfileManager.defaultID, in: root))
+            let row = try XCTUnwrap(Downloads(directory: root, sandboxed: true).items.first)
+            XCTAssertEqual(row.status, .failed)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), kept, "total \(total), ours \(owned)")
+        }
+    }
+
     func testCancellingPausedRowPreservesReplacementFile() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
