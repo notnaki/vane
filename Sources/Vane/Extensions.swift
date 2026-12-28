@@ -1466,6 +1466,7 @@ import VaneCore
                 }
             }
         }
+        SitePermissionPrompt.uncoveredAt = .now // its windows close; a question under one starts its wait again
         for popup in WebsitePopupWindow.live where popup.tab.extensionPageContext === context { popup.window?.close() }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
