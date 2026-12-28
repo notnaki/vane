@@ -142,19 +142,18 @@ import vane
         // (macOS 26) wipes a page's activation whenever any other script-forced gesture ends, so
         // after the query's round trip it may be gone. If the query says granted or denied, the
         // host still holds the claim, and the next request from the same click can use it.
-        const asked = gesture();
+        // Without a click the host refuses, unless the user has only just picked this.
+        gesture();
         const state = await call('query', { h: ref(s), mode });
-        if (state !== 'prompt') return state;
-        if (!asked) throw fail('SecurityError', 'User activation is required to request permissions.');
-        return call('request', { h: ref(s), mode });
+        return state === 'prompt' ? call('request', { h: ref(s), mode }) : state;
       }, opfs);
 
       // As in Chrome, writing asks for edit access by itself when the page has not. The host
       // refuses the write if the answer is no, or if there was no click to ask on.
       const writing = async s => {
-        const asked = gesture();
+        gesture();
         const state = await call('query', { h: ref(s), mode: 'readwrite' });
-        if (state === 'prompt' && asked) try { await call('request', { h: ref(s), mode: 'readwrite' }); } catch {}
+        if (state === 'prompt') try { await call('request', { h: ref(s), mode: 'readwrite' }); } catch {}
       };
 
       method(F, 'getFile', async function () {
@@ -473,6 +472,8 @@ import vane
         /// Picks the user answered "Don't Allow" for in this document: asked again, `denied`.
         var denied: Set<String> = []
         var gesture: ContinuousClock.Instant?
+        /// When each pick was made. Making it is the click for one question about it, as in Chrome.
+        var picked: [String: ContinuousClock.Instant] = [:]
         /// The paths of the last drop on this document.
         var dropped: [String] = []
         /// A picker or a permission bubble is up.
@@ -559,10 +560,13 @@ import vane
         return session
     }
 
-    /// The isolated world saw the request while the page had transient activation. One use.
-    private static func takeGesture(_ session: Session) -> Bool {
-        defer { session.gesture = nil }
-        return session.gesture.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
+    /// The isolated world saw the request while the page had transient activation, or the user has
+    /// just picked the thing asked about. One use.
+    private static func takeGesture(_ session: Session, about token: String = "") -> Bool {
+        defer { session.gesture = nil; session.picked = [:] }
+        if let clicked = session.gesture, ContinuousClock.now - clicked < .seconds(2) { return true }
+        guard let picked = session.picked[token] else { return false }
+        return ContinuousClock.now - picked < .seconds(5)
     }
 
     struct Ref: Sendable {
@@ -655,7 +659,7 @@ import vane
             let mode = try Mode(body["mode"]), target = try ref(body["h"], scope: scope)
             if let granted = session.grants[target.token], granted >= mode { return "granted" }
             if session.denied.contains(target.token) { return "denied" }
-            guard takeGesture(session) else {
+            guard takeGesture(session, about: target.token) else {
                 throw FileAccessError(name: "SecurityError", message: "User activation is required to request permissions.")
             }
             guard !session.busy else { throw .notAllowed("A permission request is already active.") }
@@ -924,6 +928,7 @@ import vane
             let token = register(root, scope: scope)
             session.denied.remove(token)    // picking it again is a new answer
             session.grant(token, mode)
+            session.picked[token] = .now
             return ["root": token, "kind": kind.rawValue, "name": root.name]
         }
     }

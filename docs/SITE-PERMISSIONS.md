@@ -240,7 +240,9 @@ The page script is trusted with nothing. Every message is checked again natively
   for Web Serial; a request posted straight to the bridge without one is refused. One
   picker per tab at a time, as a sheet on the tab's window, only for the page on screen
   and only when the origin asking is the one in the address bar. `requestPermission`
-  needs a gesture too, and one click is good for one picker or one question.
+  needs a gesture too, and one click is good for one picker or one question. As in Chrome,
+  picking a file or folder counts as the click for one question about it in the next five
+  seconds, so a site can save into a folder as soon as you pick it.
 - **What.** The page holds an opaque token per pick and names, never paths. Every
   operation resolves the entry again with `realpath` and refuses anything that lands
   outside the picked file or folder: no `/`, `.` or `..` in names, links that lead out
