@@ -102,6 +102,7 @@ import VaneLiveFolders
         },
         Method(name: "activate", summary: "tab or space", .acts) { request in
             let target = try request.require("target")
+            let awake = Set(everyTab().filter { $0.tab.existingWeb != nil }.map(\.tab.id))
             // A tab's id, then a Space's name, then a tab by site or title.
             let named = try? ControlMethods.space(named: target)
             var found: (Tab, TabStore)?
@@ -110,7 +111,7 @@ import VaneLiveFolders
             } catch {}
             if let (tab, store) = found {
                 guard Windows.reveal(tab, in: store) else { throw ControlError.refused("\(target) can't be shown") }
-                return nil
+                return awake.contains(tab.id) ? nil : try await PageDriver.woken(tab)
             }
             let space = try named ?? ControlMethods.space(named: target)
             // As the Spaces menu does: a Space of another profile moves the front window there.
@@ -118,7 +119,8 @@ import VaneLiveFolders
             let window = store.window
             store.switchTo(space: space)
             window?.makeKeyAndOrderFront(nil)
-            return nil
+            guard let tab = front(little: false)?.active, !awake.contains(tab.id) else { return nil }
+            return try await PageDriver.woken(tab)
         },
         Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))

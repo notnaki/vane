@@ -934,6 +934,13 @@ import VaneTools
         }
     }
 
+    /// `activate` on a tab that was asleep: its page loads again, so that the next command reads it
+    /// and not the blank one before it.
+    static func woken(_ tab: Tab) async throws -> String? {
+        guard let web = tab.existingWeb, isOnWeb(web) else { return nil }
+        return try await settle(web, tab, navigates: true)
+    }
+
     /// `vane open`: the tab's id and, once it has loaded, its interactive snapshot. Always
     /// the same shape: `tab` and `text`, with `title` and `url` once the page answered.
     static func opened(_ tab: Tab, _ r: ControlRequest, loading: Bool = true) async throws -> Any {

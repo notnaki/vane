@@ -311,7 +311,8 @@ id then. A command that only reads also takes text anywhere in a tab's host, the
 title, ignoring case (`--tab github`); among several the active one wins, then the one used
 most recently, and the tab it read is named on stderr (`(--tab github is t3 github.com)`,
 or `tab` in `--json`). When none matches, the error lists a few tabs. `close` and `move`
-take only tab ids; `activate` takes a tab id, then a Space's name, then a site. Selectors are `@eN` (a ref from the last
+take only tab ids; `activate` takes a tab id, then a Space's name, then a site. It waits for
+the page of a tab that was asleep. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
 navigates; a stale ref is an error, never a click on something else. What is inside an iframe is in none of these: snapshots, `find` and selectors see the page itself. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that
