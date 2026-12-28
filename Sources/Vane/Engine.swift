@@ -6920,6 +6920,7 @@ package struct SpaceFingerprint: Equatable, Sendable {
     let tabURLs: [URL]
     let pinnedTabURLs: [URL]
     let shapes: [Data?]
+    var isEmpty: Bool { tabURLs.isEmpty && pinnedTabURLs.isEmpty && shapes.allSatisfy { $0 == nil } }
     /// By value (URL strings and shape bytes), as strictly as the joined string it replaced.
     package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.shapes == rhs.shapes

@@ -205,6 +205,40 @@ extension TabStore {
         return true
     }
 
+    /// A page the `vane` tool opens in the background of a Space no window shows: it joins that
+    /// Space behind this window, and what is on screen stays. Nil when no window keeps the Space
+    /// as it is on disk, unless it is empty, which takes no reading.
+    package func openHidden(_ url: URL, in space: Space) -> Tab? {
+        guard space.profileID == profileID, sharesTabs, currentSpaceID != space.id else { return nil }
+        SharedTabs.flush()
+        let saved = fingerprint(of: space.id)
+        func keepers() -> [TabStore] {
+            TabStore.all.filter { $0.profileID == profileID && $0.stashes[space.id]?.fingerprint == saved }
+        }
+        if keepers().isEmpty, stashes[space.id] == nil, space.layout == nil, saved.isEmpty {
+            stashes[space.id] = Stash(tabs: [], pins: Pins(), todayShape: Pins(), splits: [], fingerprint: saved)
+        }
+        let keeping = keepers()
+        guard let owner = keeping.first(where: { $0 === self }) ?? keeping.first else { return nil }
+        let tab = owner.makeBlankTab(as: .today)
+        tab.sharedSpaceID = space.id
+        tab.go(url)
+        for store in keeping { store.stashes[space.id]?.append(tab) }
+        owner.writeStash(space.id)
+        extensions.sync()
+        return tab
+    }
+
+    /// The `vane` tool closing a Today tab in a Space behind this window: as `close` does on the
+    /// strip, it can be reopened.
+    package func closeHidden(_ id: Tab.ID) -> Bool {
+        guard let space = space(stashing: id), !isTabLocked(id),
+              let tab = stashes[space]?.tabs.first(where: { $0.id == id }), !tab.stays else { return false }
+        ClosedTabs.push(tab)
+        closedByScript(id)
+        return true
+    }
+
     /// A tab that already exists, put into the strip beside `opener`. `newTabBeside` next
     /// door does the same for a tab this window makes itself; a popup's is WebKit's, so it
     /// can only be adopted.
