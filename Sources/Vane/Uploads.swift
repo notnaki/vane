@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// Native upload sheets belong to the requesting tab document and window. Returning
@@ -60,6 +61,16 @@ import WebKit
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.treatsFilePackagesAsDirectories = parameters.allowsDirectories
         panel.canCreateDirectories = false
+        if !parameters.allowsDirectories {
+            func list(_ name: String) -> [String] {
+                let selector = NSSelectorFromString(name)
+                guard parameters.responds(to: selector) else { return [] }
+                return parameters.perform(selector)?.takeUnretainedValue() as? [String] ?? []
+            }
+            // WebKit's own list adds HEIC where it converts to what the page takes.
+            panel.allowedContentTypes = types(accepting: list("_acceptedMIMETypes"), extensions: list("_acceptedFileExtensions"),
+                                              known: list("_allowedFileExtensions"))
+        }
         pending[id] = request
         request.closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
@@ -88,6 +99,23 @@ import WebKit
             request.stopObserving()
             completion(response == .OK && request.isCurrent() ? panel.urls : nil)
         }
+    }
+
+    /// The files the page's `accept` names; the panel greys out the rest, as in Safari. Empty is
+    /// every file: also where the page names a kind macOS doesn't know, since the user may have one.
+    nonisolated static func types(accepting mimeTypes: [String], extensions: [String], known: [String]) -> [UTType] {
+        let families: [String: UTType] = ["image/*": .image, "video/*": .movie, "audio/*": .audio, "text/*": .text]
+        var types: [UTType] = []
+        for name in mimeTypes {
+            guard let type = families[name] ?? UTType(mimeType: name), !type.isDynamic else { return [] }
+            types.append(type)
+        }
+        for name in extensions + known {
+            guard !name.contains("*"), let type = UTType(filenameExtension: name.hasPrefix(".") ? String(name.dropFirst()) : name)
+            else { return [] }
+            types.append(type)
+        }
+        return types
     }
 
     /// Whether this tab's own upload panel is waiting for a person.
