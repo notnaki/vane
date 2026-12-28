@@ -278,6 +278,10 @@ final class ControlTests: XCTestCase {
         let caught = try Extras.script("try { vane.click('@e1', {tab: 't1'}) } catch (e) { return 'caught' }",
                                        outer: outer, directories: ["/nonexistent"], stdin: { "" })
         XCTAssertEqual(caught as? String, "caught")
+        XCTAssertThrowsError(try Extras.script("vane.call('tabs.list')", outer: outer, directories: ["/nonexistent"], stdin: { "" })) {
+            guard case CLI.Failure.unreachable(let message) = $0 else { return XCTFail("exit code 2, as for a command") }
+            XCTAssertTrue(message.hasPrefix("Error: Vane isn't running"), message)
+        }
         XCTAssertThrowsError(try Extras.script("return vane.run('batch', 'tabs')", outer: outer, directories: ["/nonexistent"], stdin: { "" }))
     }
 
