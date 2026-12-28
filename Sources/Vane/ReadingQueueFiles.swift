@@ -155,15 +155,17 @@ package enum ReadingQueueFiles {
         let queue = root(in: directory)
         guard exists(queue) else { return }
         let fm = FileManager.default
+        // One the Finder left its .DS_Store in is empty too.
+        func empty(_ folder: URL) throws -> Bool { try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).isEmpty }
         for profile in try fm.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil) where canonicalUUID(profile.lastPathComponent) != nil {
             try check(profile, directory: true)
             for article in try fm.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil) where canonicalUUID(article.lastPathComponent) != nil {
                 try check(article, directory: true)
                 let images = article.appendingPathComponent("images")
-                if exists(images) { try check(images, directory: true); if try fm.contentsOfDirectory(atPath: images.path).isEmpty { try fm.removeItem(at: images) } }
-                if try fm.contentsOfDirectory(atPath: article.path).isEmpty { try fm.removeItem(at: article) }
+                if exists(images) { try check(images, directory: true); if try empty(images) { try fm.removeItem(at: images) } }
+                if try empty(article) { try fm.removeItem(at: article) }
             }
-            if try fm.contentsOfDirectory(atPath: profile.path).isEmpty { try fm.removeItem(at: profile) }
+            if try empty(profile) { try fm.removeItem(at: profile) }
         }
     }
 }

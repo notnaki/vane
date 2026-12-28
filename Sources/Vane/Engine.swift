@@ -2099,7 +2099,7 @@ package struct TitleReveal: Equatable, Sendable {
         editing = false
         let typed = HTTPSOnly.typed(input, target: target, profileID: profileID)
         let before = navigationState.active
-        go(typed.url)
+        go(typed.url, upgraded: typed.upgraded)
         typedUpgrade = typed.upgraded && navigationState.active !== before ? navigationState.active : nil
     }
 

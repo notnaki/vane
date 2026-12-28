@@ -72,9 +72,12 @@ import VaneCore
         XCTAssertThrowsError(try transaction.recoverAtLaunch())
         XCTAssertEqual(try BackupRestore(library: target.library).recoverAtLaunch(), .rolledBack)
         for (name, bytes) in originals { XCTAssertEqual(try Data(contentsOf: target.root.appendingPathComponent(name)), bytes) }
+        let folder = ReadingQueueFiles.articleURL(profileID: candidate.article.profileID, articleID: candidate.article.id, in: target.root)
+        try Data("finder".utf8).write(to: folder.appendingPathComponent(".DS_Store"))
         let healthy = BackupRestore(library: target.library)
         try healthy.prepare(incoming)
         XCTAssertEqual(try healthy.recoverAtLaunch(), .restored)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "the Finder's own file doesn't keep it")
         let removed = try ReadingQueueStore(profileID: candidate.article.profileID, directory: target.root)
         await removed.waitUntilReady(); XCTAssertTrue(removed.articles.isEmpty)
         XCTAssertTrue(try ReadingQueueFiles.ownedNames(in: target.root).isEmpty)
