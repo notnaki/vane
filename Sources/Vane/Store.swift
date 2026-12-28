@@ -297,7 +297,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
 
     /// All queued writes retain their source order. Failed writes and their suffix remain
     /// available for retry; no navigation is discarded after a rollback or disk-full error.
-    @discardableResult package func flushPendingWrites() async -> Bool {
+    /// `quietly`: by itself, so a failure says nothing it has not said already.
+    @discardableResult package func flushPendingWrites(quietly: Bool = false) async -> Bool {
         while replaying { await withCheckedContinuation { replayWaiters.append($0) } }
         let hadSaveState = !pending.isEmpty || lastHistoryError != nil
         replaying = true
@@ -326,7 +327,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
                 lastHistoryError = (result.error ?? "Queued browsing changes could not be saved. Try again.")
                     + (rejected.isEmpty ? "" : " " + rejected.joined(separator: " "))
                 NSLog("Vane queued history write failed: %@", lastHistoryError!)
-                if let owner = historyFeedbackOwner {
+                retryLater()
+                if !quietly, let owner = historyFeedbackOwner {
                     Toasts.show("Changes not saved yet", kind: .error, action: ("Retry", { [weak self] in
                         Task { _ = await self?.flushPendingWrites() }
                     }), in: owner)
@@ -351,6 +353,21 @@ package struct BookmarkImportResult: Equatable, Sendable {
             }
         }
         return true
+    }
+
+    /// Nobody may see the notice, and a full disk gets room again without a word: until the queue
+    /// is saved, everything after it waits in memory, out of History and gone with a crash.
+    static var retryEvery: Duration = .seconds(60)
+    private var retry: Task<Void, Never>?
+    private func retryLater() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: Self.retryEvery)
+            guard let self else { return }
+            retry = nil
+            guard !pending.isEmpty, !discarding, !Self.admissionPaused else { return }
+            await flushPendingWrites(quietly: true)
+        }
     }
 
     package var hasPendingWrites: Bool { workerWrites > 0 || replaying || !pending.isEmpty }
@@ -448,6 +465,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         let accepted = mutate(true, rejected: false, operation: operation, immediate: operation)
         guard !accepted else { return true }
         pending.append(StorePendingWrite(operation: operation))
+        retryLater()
         NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self)
         if !navigationSaveNoticeShown, let owner = historyFeedbackOwner {
             navigationSaveNoticeShown = true
