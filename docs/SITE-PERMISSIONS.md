@@ -109,8 +109,9 @@ in a page that already asked as it loaded; set Location to Allow in Site Control
 Any answer, or a change or reset in Site Controls, ends that. Camera and microphone ask
 each time.
 
-A pending popover leaves browser navigation available. A busy window rejects a second
-permission prompt; other windows remain usable. While a popover is pending, Vane checks
+A pending popover leaves browser navigation available. A second camera, microphone, location
+or other request in the same window waits until the first is answered, and takes its answer
+if it asked for the same; other windows remain usable. While a popover is pending, Vane checks
 its owner and main document every 150 ms, cancelling on replacement, hiding, window
 transfer, or closure. Explicit lifecycle events and task cancellation also cancel it.
 Closing a prompt’s window cancels that prompt without forgetting capture ownership for
