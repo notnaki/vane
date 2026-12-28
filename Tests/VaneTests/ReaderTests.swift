@@ -199,6 +199,18 @@ import XCTest
             XCTAssertFalse(text.contains("OTHER") || text.contains("COMMENT"), box)
         }
     }
+    /// BBC News, DER SPIEGEL, NBC News and WIRED as they are today: pictures and adverts cut the text in pieces.
+    func testAnArticleInPiecesIsReadFromTheFirstToTheLast() async throws {
+        func piece(_ inner: String) -> String { "<div class='row'><div><div><div class='rich-text'>\(inner)</div></div></div></div>" }
+        let result = try await extraction("<main><article><h1>Headline</h1>\(piece("<p>FIRST \(prose)</p>"))<div class='row'><figure><img src='/a.jpg'><figcaption>CAPTION</figcaption></figure></div><div class='newsletter-signup'><p>SIGNUP \(prose)</p></div>\(piece("<p>SECOND \(prose)</p><p>\(prose)</p><p>\(prose)</p>"))<h2>MIDDLE</h2>\(piece("<p>LAST words of the story, short ones.</p>"))<div class='row'><p>AFTER \(prose)</p></div></article></main>")
+        let text = Reader.plainText(result.nodes)
+        for word in ["FIRST", "CAPTION", "SECOND", "MIDDLE", "LAST"] { XCTAssertTrue(text.contains(word), word) }
+        XCTAssertFalse(text.contains("SIGNUP") || text.contains("AFTER"), text)
+        // TIME: so many boxes around each paragraph that no box above them gets its votes.
+        let boxed = (0..<12).map { "<div class='a\($0)'><div><div><div><p>Part \($0). \(prose)</p></div></div></div></div>" }.joined()
+        let deep = try await extraction("<main><article>\(boxed)</article></main>")
+        XCTAssertTrue((0..<12).allSatisfy { Reader.plainText(deep.nodes).contains("Part \($0).") })
+    }
     func testNavigationDuringReaderEntryDoesNotReplaceDestination() async throws {
         TestEnvironment.prepare(); WebKitStartup.prepare()
         let tab = Tab(isPrivate: true)

@@ -634,6 +634,32 @@ extension Reader {
               && score >= Math.max(10, bestScore * 0.2))) { roots.push(sibling); }
         }
       }
+      // An article cut into boxes of one kind by its pictures and adverts, each of them as
+      // deep as `best`: all from the first of them to the last.
+      var articles = document.querySelectorAll('article'), kind = best.classList[0];
+      var article = best.closest('article') || (articles.length > 1 ? null : articles[0] || semanticMain);
+      var parts = kind && article && article.contains(best) ? cands.filter(function (e) {
+        return e === best || (e.classList[0] === kind && T(e) === T(best) && article.contains(e) && density(e) < 0.5);
+      }) : [];
+      var whole = best;
+      while (parts.some(function (e) { return !whole.contains(e); })) { whole = whole.parentElement; }
+      if (parts.length > 1 && parts.indexOf(whole) < 0) {
+        var boxes = Array.from(whole.children).map(function (box) {
+          return { box: box, part: parts.some(function (e) { return box.contains(e); }) };
+        });
+        while (!boxes[0].part) { boxes.shift(); }
+        while (!boxes[boxes.length - 1].part) { boxes.pop(); }
+        roots = boxes.filter(function (b) {
+          return b.part || (!hidden(b.box) && !furniture(b.box) && (!txt(b.box) || density(b.box) < 0.5));
+        }).map(function (b) { return b.box; });
+      }
+      // With a box for each paragraph none of them wins: then the smallest one that holds
+      // most of the article.
+      var most = article ? prose(article) / 2 : 0;
+      if (roots.reduce(function (sum, e) { return sum + txt(e).length; }, 0) < most) {
+        for (var next = article; next; next = Array.from(best.children).find(function (e) { return prose(e) > most; })) { best = next; }
+        roots = [best];
+      }
       // A footnote or a table of contents leads to a place in the article: keep the places.
       var here = location.href.split('#')[0], places = new Set();
       roots.forEach(function(e) {
