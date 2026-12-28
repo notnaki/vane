@@ -7128,7 +7128,8 @@ private struct SplitItems: View {
             // On the tab you are already looking at there is nothing to split it *with*, so
             // this is the same thing ⌃⇧= does: a new pane, with the bar up over it.
             Button(Command.addSplit.title) {
-                if store.current == tab.id { store.addSplit() } else { store.addPane(tab.id) }
+                if store.current ?? tab.id == tab.id { store.current = tab.id; store.addSplit() }
+                else { store.addPane(tab.id) }
             }
         }
     }

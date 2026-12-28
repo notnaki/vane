@@ -81,6 +81,13 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(store.current, tabs[0].id)
     }
 
+    func testATabWithNothingOnScreenToJoinIsShown() {
+        let (store, tabs) = fixture(count: 2)
+        store.addPane(tabs[1].id)
+        XCTAssertEqual(store.current, tabs[1].id)
+        XCTAssertTrue(store.splits.isEmpty)
+    }
+
     func testNextTabFromAnEmptyPageAndNoPrivateFavourites() {
         let (store, tabs) = fixture(count: 3)
         store.cycle(1)

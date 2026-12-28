@@ -350,7 +350,10 @@ package struct Split: Equatable, Sendable {
                  side: Landing.Side = .trailing) {
         let anchor = anchor ?? current
         // A drag can bring a tab from another window: a pane this store does not hold draws nothing.
-        guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        // Nothing on screen to stand beside: it is shown by itself.
+        guard let anchor else { current = id; focusPage(); return }
+        guard anchor != id else { return }
         // Still a pane of a split hidden by a locked folder: leaving it would put the locked
         // pane on screen, and staying would leave the tab in two splits.
         guard !splitLocked([id, anchor]) else { return }
