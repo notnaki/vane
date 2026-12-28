@@ -1167,7 +1167,7 @@ struct AdvancedPane: View {
                             .foregroundStyle(batterySaver.isActive ? Color.green : Color.secondary)
                     }
                     Footnote("Automatic turns on below 20% battery while unplugged. Always On keeps it active on any power source; Off disables it.")
-                    Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
+                    Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs in the Space you are in, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
                 }
                 SettingsCard {
                     SettingsRow("Predictive loading (Experimental)", icon: "bolt.horizontal", tint: .green) {
