@@ -291,7 +291,7 @@ flowchart LR
     F[Tab titles · Tab grouping · Download names<br/>Page summaries · Ask on Page] --> R{Route set in<br/>Settings → Max}
     R -->|default| A[Apple on-device model<br/>nothing leaves your Mac]
     R -->|your pick| C[ChatGPT plan or API key<br/>straight to the provider]
-    PW[Private window] -.->|always| A
+    PW[Private window] -.->|on-device only;<br/>cloud features skipped| A
 ```
 
 **What cloud features send.** Your requests go straight to the provider, never through a

@@ -200,7 +200,7 @@ repeating them can be silenced until the tab closes.
 
 | Split View | Little Vane |
 | --- | --- |
-| <img src="https://vane.so/media/vane-split-v2-1536.webp" alt="Two pages side by side in Split View"> | <img src="images/little-vane.webp" alt="A compact Little Vane window with its own address bar and Open in Personal"> |
+| <img src="https://vane.so/media/vane-split-v2-1536.webp" alt="Two pages side by side in Split View"> | <img src="images/little-vane.webp" alt="A compact Little Vane window with its own address bar and Open in Explore"> |
 
 See [link gestures](#link-gestures) for every modifier.
 

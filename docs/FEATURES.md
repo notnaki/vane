@@ -212,16 +212,17 @@ link previews pause, and sidebar motion is reduced. Active, playing, private, an
 tabs and the pinned tabs of the Space you are in stay awake, as do sites in **Keep these sites loaded**. A small lightning
 popup shows when Battery Saver turns on or off.
 
-Idle tabs also sleep after five minutes, with the same protections, while open pages use
-more than a quarter of the Mac's memory.
+Otherwise idle tabs sleep after 30 minutes, or after five while open pages use more than a
+quarter of the Mac's memory. The same tabs stay awake, and so do favourites and tabs
+predictive loading (below) sees you keep returning to.
 
 ```mermaid
 flowchart LR
-    T[Tab idle 5 min] --> Q{Battery Saver on,<br/>or pages over ¼ of memory?}
-    Q -->|no| Awake[Stays loaded]
-    Q -->|yes| K{Active, playing, private,<br/>unsaved, pinned in this Space,<br/>or in Keep these sites loaded?}
-    K -->|yes| Awake
-    K -->|no| Sleep[Sleeps; reloads when you open it]
+    T[Background tab goes idle] --> K{Active, playing, private, unsaved,<br/>a favourite or pinned in this Space,<br/>kept loaded, or often revisited?}
+    K -->|yes| Awake[Stays loaded]
+    K -->|no| Q{Battery Saver on,<br/>or pages over ¼ of memory?}
+    Q -->|yes| S5[Sleeps after 5 min]
+    Q -->|no| S30[Sleeps after 30 min]
 ```
 
 **Settings → Advanced → Performance → Predictive loading (Experimental)** is on by
