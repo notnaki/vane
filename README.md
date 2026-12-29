@@ -46,16 +46,15 @@ Vane is a browser built with Swift, SwiftUI, AppKit, and Apple's WebKit. It keep
 your tabs in a sidebar, sorts them into Spaces, and adds tools for reading,
 collecting, and reshaping the web.
 
-The Verge named Vane among the few Arc replacements, out of 132 on
-[byearc](https://byearc.com/)'s list, that
-["had reached 100 percent feature match"](https://www.theverge.com/tech/1060746/arc-browser-shutdown-alternatives-legacy)
-with Arc.
+[byearc](https://byearc.com/) scores Arc replacements by how many of Arc's features they
+have. When Arc shut down, The Verge reported that Vane was one of a few, out of 132, that
+["had reached 100 percent feature match"](https://www.theverge.com/tech/1060746/arc-browser-shutdown-alternatives-legacy).
 
-**If Vane is useful to you, please star it.** That's how other people find it.
+**If Vane is useful to you, please star it.** Stars help other people find it.
 
 ## Coming from Arc
 
-Arc stopped opening on December 22, 2026, but its data should still be on your Mac.
+Arc stopped working on December 22, 2026, but its data should still be on your Mac.
 Choose **Vane → Import from Arc…** to bring over your Spaces, pinned tabs, history,
 bookmarks, and passwords. You see what Vane found before anything is imported.
 [Step-by-step guide](https://vane.so/arc.html).
