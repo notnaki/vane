@@ -139,6 +139,10 @@ count next to the Space name or a moon on sleeping tabs.
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
+| Default | Streamlined | Mac |
+| --- | --- | --- |
+| <img src="images/default-style.webp" alt="Vane's sidebar in the Default interface style"> | <img src="images/streamlined.webp" alt="The same window in the Streamlined style, with smaller sidebar text and tighter rows"> | <img src="images/mac-style.webp" alt="The same window in the Mac style, with Liquid Glass buttons and a Spaces dock"> |
+
 **Interface style.** **Settings → Appearance → Interface style** offers **Default**,
 **Streamlined**, and **Mac**. Streamlined uses smaller sidebar text and tighter spacing in
 the sidebar and command bar. Mac gives the chrome a look closer to Safari's. The sidebar's
@@ -165,12 +169,20 @@ or **Dark** for every window. A Space set to Light or Dark keeps its own appeara
 Space's theme) or **Global** (one colour for every Space), plus accent, command bar, and
 empty page colours. **Separate colors for Light and Dark** keeps a palette for each.
 
+| Light | A Space with its own colour |
+| --- | --- |
+| <img src="images/light.webp" alt="Vane in Light appearance with Favourites, pinned tabs and Today tabs beside a Wikipedia page"> | <img src="images/space-colour.webp" alt="The same window in a Space themed green, so the whole sidebar takes its colour"> |
+
 **Background.** **Solid** or **Glass** sets whether the desktop shows through the sidebar
 and empty page; Glass has a **Transparency** slider. Glass is the default.
 
 **Window border.** **Settings → Appearance → Window Border** shows or removes the margin
 around pages in the main window, and sets its colour, opacity, and thickness. With **No
 Border** and the sidebar hidden, the page reaches all four window edges.
+
+| A Space set to Dark | Toolbar shown, no window border |
+| --- | --- |
+| <img src="images/dark.webp" alt="A Space with Dark appearance showing a dark MDN page"> | <img src="images/no-border.webp" alt="The page reaching the window edges with the toolbar strip above it"> |
 
 **Website fonts.** **Settings → Appearance → Fonts** sets the default and monospace font
 and size that pages use when they don't name their own.
@@ -204,8 +216,18 @@ link previews pause, and sidebar motion is reduced. Active, playing, private, an
 tabs and the pinned tabs of the Space you are in stay awake, as do sites in **Keep these sites loaded**. A small lightning
 popup shows when Battery Saver turns on or off.
 
-Idle tabs also sleep after five minutes, with the same protections, while open pages use
-more than a quarter of the Mac's memory.
+Otherwise idle tabs sleep after 30 minutes, or after five while open pages use more than a
+quarter of the Mac's memory. The same tabs stay awake, and so do favourites and tabs
+predictive loading (below) sees you keep returning to.
+
+```mermaid
+flowchart LR
+    T[Background tab goes idle] --> K{Active, playing, private, unsaved,<br/>a favourite or pinned in this Space,<br/>kept loaded, or often revisited?}
+    K -->|yes| Awake[Stays loaded]
+    K -->|no| Q{Battery Saver on,<br/>or pages over ¼ of memory?}
+    Q -->|yes| S5[Sleeps after 5 min]
+    Q -->|no| S30[Sleeps after 30 min]
+```
 
 **Settings → Advanced → Performance → Predictive loading (Experimental)** is on by
 default. Vane learns which tabs and Spaces you keep returning to and gets them

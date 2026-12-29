@@ -13,6 +13,16 @@ in **Settings → General → Default browser**.
 
 ## The sidebar
 
+```mermaid
+flowchart TB
+    P[Profile] --> Fav[Favourites<br/>shared by every Space]
+    P --> S1[Space A] & S2[Space B]
+    S1 --> Pin[Pinned<br/>kept until you remove them]
+    S1 --> Today[Today<br/>can archive themselves]
+    Today -->|idle| Arch[Library → Archived Tabs]
+    Today -->|closed| Re[Reopen Closed Tab ⇧⌘T]
+```
+
 - **Favourites** belong to a profile and appear in every Space of that profile.
 - **Pinned** and **Today** tabs belong to a Space. Today tabs archive themselves
   after 12 hours unused, which includes time Vane was closed; find them in
@@ -46,6 +56,8 @@ Back, Forward, Reload, the page's address, **Copy Link**, Extensions, and Page
 Actions. Click the address to edit it. In Split View each pane gets its own strip. With
 the sidebar hidden, the strip also holds the window buttons and the sidebar button, and
 you can drag it to move the window. The setting applies to every window.
+
+<img src="images/toolbar.webp" alt="The toolbar strip above the page with Back, Forward, Reload, and the address" width="720">
 
 Little Vane keeps its own bar. To hide it until you point at the top edge, turn on
 **Settings → Links → Auto-hide toolbar in Little Vane**.
@@ -186,9 +198,15 @@ repeating them can be silenced until the tab closes.
   <kbd>⌥⌘N</kbd> opens an empty one; to use it from other apps too, turn on **Settings →
   Links → New Little Vane from any app**.
 
+| Split View | Little Vane |
+| --- | --- |
+| <img src="https://vane.so/media/vane-split-v2-1536.webp" alt="Two pages side by side in Split View"> | <img src="images/little-vane.webp" alt="A compact Little Vane window with its own address bar and Open in Explore"> |
+
 See [link gestures](#link-gestures) for every modifier.
 
 ## Search and history
+
+<img src="https://vane.so/media/vane-command-v2-1536.webp" alt="The command bar with results below the field" width="720">
 
 Press <kbd>⌘T</kbd> or <kbd>⌘L</kbd> to open the search bar. Results grow below the field
 as you type.
@@ -210,6 +228,13 @@ as you type.
   with commas to open several tabs. Turn it off in **Settings → Max → Instant Links**.
   Not used in private windows. See the
   [privacy policy](../PRIVACY.md).
+- **Ask AI.** An **Ask** row under what you type opens ChatGPT, Claude, Perplexity, or
+  Grok with your question filled in. Start with an assistant's name (`claude how do
+  actors work`, or `gpt`, `pplx`) to pick one; otherwise the one chosen in
+  **Settings → Max → Ask from the Address Bar** is used. The selected row takes the
+  assistant's colour and logo. It opens the assistant's own site with your account, needs
+  no AI connection, and works with Max off. Turn the switch off to search those words
+  instead.
 - **Tabs and history.** <kbd>⇧⌘A</kbd> searches open tabs, with an **All open Spaces**
   filter. <kbd>⌘Y</kbd> opens History, filtered by profile and by Today, Yesterday,
   Last 7 days, or Last 30 days.
@@ -225,7 +250,11 @@ Extensions open as a browser tab, like in Arc. Reach them from the arrow rows in
 Each page has a profile menu, so you can manage any profile, even one no Space uses.
 Typing `settings` still opens the Settings window.
 
+<img src="images/settings-search.webp" alt="The Search engine settings page open as a tab, with the engine picker and custom bangs" width="720">
+
 ## Library and downloads
+
+<img src="https://vane.so/media/vane-library-v2-1536.webp" alt="Library showing downloads, media, and Easels" width="720">
 
 Press <kbd>⇧⌘L</kbd> or click the bucket in the sidebar footer to open Library. It holds
 Downloads, Media, Easels, Boosts, Spaces, Archived Tabs, and Reading Queue for every profile. You
@@ -289,6 +318,12 @@ Without a connection you can still organise tabs and Spaces, browse bookmarks an
 history, edit Easels, open downloads, and read articles saved in **Library → Reading
 Queue** (see [offline reading](FEATURES.md#offline-reading-queue)). When a page says
 you're offline, reconnect and choose **Try Again**.
+
+**Wi-Fi login pages.** On hotel or café Wi-Fi, a captive portal can only answer plain
+http, so Vane's https loads fail. When a page fails with a connection or certificate
+error, Vane runs the same check macOS uses (`captive.apple.com`). If a portal answers,
+the tab opens its login page and http is allowed until the network lets you through;
+then HTTPS-Only is back.
 
 ## Updates
 
