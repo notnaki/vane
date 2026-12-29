@@ -9,11 +9,13 @@
 </p>
 
 <p align="center">
-  Sidebar tabs · Spaces · Split View · Reader · Easels
+  A free, open-source Arc replacement for Mac. No account, no tracking.
 </p>
 
 <p align="center">
-  <a href="https://github.com/notnaki/vane/releases/latest"><strong>⬇ Download Vane</strong></a>
+  <a href="https://github.com/notnaki/vane/releases/latest/download/Vane.dmg"><strong>⬇ Download for Mac</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://apps.apple.com/us/app/vane-browser/id6840165484">iPhone and iPad</a>
   &nbsp;·&nbsp;
   <a href="https://vane.so/">Website</a>
   &nbsp;·&nbsp;
@@ -44,14 +46,25 @@ Vane is a browser built with Swift, SwiftUI, AppKit, and Apple's WebKit. It keep
 your tabs in a sidebar, sorts them into Spaces, and adds tools for reading,
 collecting, and reshaping the web.
 
-> [!NOTE]
-> **Vane is in active development.** These docs follow `main`, so a feature may
-> land here a little before it reaches a release. Check the
-> [limits](#limits) before making Vane your only browser.
+The Verge named Vane among the few Arc replacements, out of 132 on
+[byearc](https://byearc.com/)'s list, that
+["had reached 100 percent feature match"](https://www.theverge.com/tech/1060746/arc-browser-shutdown-alternatives-legacy)
+with Arc.
+
+**If Vane is useful to you, please star it.** That's how other people find it.
+
+## Coming from Arc
+
+Arc stopped opening on December 22, 2026, but its data should still be on your Mac.
+Choose **Vane → Import from Arc…** to bring over your Spaces, pinned tabs, history,
+bookmarks, and passwords. You see what Vane found before anything is imported.
+[Step-by-step guide](https://vane.so/arc.html).
 
 ## Install
 
-1. Download `Vane.dmg` from the [latest release](https://github.com/notnaki/vane/releases/latest).
+Vane needs an Apple silicon Mac on macOS 26 or later.
+
+1. Download [`Vane.dmg`](https://github.com/notnaki/vane/releases/latest/download/Vane.dmg).
 2. Open it and drag Vane to Applications.
 3. Open Vane. You can skip the welcome, or use it to import from another browser.
 
@@ -130,6 +143,9 @@ for tests and the CLI. The iPhone app lives in [`iOS/`](iOS/README.md).
 </details>
 
 ## Limits
+
+Vane is in active development, and these docs follow `main`, so a feature may land here a
+little before it reaches a release. Check this list before making Vane your only browser.
 
 Vane renders pages with the system WebKit, so site support follows your macOS version.
 
