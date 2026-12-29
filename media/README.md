@@ -195,3 +195,6 @@ two demo Spaces, public pages only, no accounts, favicons fetched before capture
 | `no-border.webp` | Toolbar, no window border | Same page |
 | `dark.webp` | Explore Space set to Dark | [MDN: CSS](https://developer.mozilla.org/en-US/docs/Web/CSS) |
 | `little-vane.webp` | Little Vane | [Wikipedia: Aurora](https://en.wikipedia.org/wiki/Aurora) |
+| `light.webp` | Light appearance, Favourites grid | Same page |
+| `space-colour.webp` | Space themed green (`#2F6B55`) | Same page |
+| `settings-search.webp` | Search engine settings page in a tab (Dark) | `vane://settings/search` |
