@@ -169,6 +169,10 @@ or **Dark** for every window. A Space set to Light or Dark keeps its own appeara
 Space's theme) or **Global** (one colour for every Space), plus accent, command bar, and
 empty page colours. **Separate colors for Light and Dark** keeps a palette for each.
 
+| Light | A Space with its own colour |
+| --- | --- |
+| <img src="images/light.webp" alt="Vane in Light appearance with Favourites, pinned tabs and Today tabs beside a Wikipedia page"> | <img src="images/space-colour.webp" alt="The same window in a Space themed green, so the whole sidebar takes its colour"> |
+
 **Background.** **Solid** or **Glass** sets whether the desktop shows through the sidebar
 and empty page; Glass has a **Transparency** slider. Glass is the default.
 

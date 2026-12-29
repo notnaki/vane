@@ -250,6 +250,8 @@ Extensions open as a browser tab, like in Arc. Reach them from the arrow rows in
 Each page has a profile menu, so you can manage any profile, even one no Space uses.
 Typing `settings` still opens the Settings window.
 
+<img src="images/settings-search.webp" alt="The Search engine settings page open as a tab, with the engine picker and custom bangs" width="720">
+
 ## Library and downloads
 
 <img src="https://vane.so/media/vane-library-v2-1536.webp" alt="Library showing downloads, media, and Easels" width="720">
