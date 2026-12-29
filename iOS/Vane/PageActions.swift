@@ -1,5 +1,4 @@
 import AVFoundation
-import PassKit
 import SwiftUI
 import WebKit
 import VisionKit
@@ -870,13 +869,23 @@ struct DownloadPill: View {
     }
     private func tapped(_ item: Downloads.Item) {
         guard item.progress >= 1, let file = item.file else { item.retry?(); return }
-        // A boarding pass or a ticket is offered to Wallet, as in Safari: Quick Look shows one, but can't add it.
-        if file.pathExtension.lowercased() == "pkpass", PKAddPassesViewController.canAddPasses(),
-           let data = try? Data(contentsOf: file), let pass = try? PKPass(data: data), let add = PKAddPassesViewController(pass: pass) {
-            MacBackupImport.present(add)
-        } else { preview = file }
+        if let add = Self.wallet(file) { MacBackupImport.present(add) } else { preview = file }
+    }
+    /// A boarding pass or a ticket is offered to Wallet, as in Safari: Quick Look shows one, but can't add it.
+    /// PassKit is asked for by name, here: linked, it loads 540 more libraries at every launch.
+    static func wallet(_ file: URL) -> UIViewController? {
+        guard file.pathExtension.lowercased() == "pkpass", let data = try? Data(contentsOf: file),
+              Bundle(path: "/System/Library/Frameworks/PassKit.framework")?.load() == true,
+              let passes = NSClassFromString("PKPass"), let sheets = NSClassFromString("PKAddPassesViewController") else { return nil }
+        let sheet = unsafeBitCast(sheets, to: WalletSheet.Type.self)
+        guard sheet.canAddPasses(), let pass = try? unsafeBitCast(passes, to: WalletPass.Type.self).init(data: data) else { return nil }
+        return sheet.init(pass: pass) as? UIViewController
     }
 }
+
+/// `PKPass` and `PKAddPassesViewController`, as far as `DownloadPill.wallet` calls them.
+@objc private protocol WalletPass { init(data: Data) throws }
+@objc private protocol WalletSheet { static func canAddPasses() -> Bool; init?(pass: AnyObject) }
 
 /// Points the camera at a QR code (see `Browser.scanned`).
 struct QRScanner: UIViewControllerRepresentable {
