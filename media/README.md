@@ -176,3 +176,22 @@ not a new product capture or validation of an upcoming binary.
 The 96px favicon and 180px Apple touch icon are proportional PNG derivatives
 of `../app-icon.png`. Preview tags refer to the banner through an absolute
 HTTPS URL and declare its PNG type, dimensions, and description.
+
+## Guide captures — 29 December 2026
+
+`media/guide/*.webp` show interface modes in the [guide](../docs.html). Each is a full,
+unretouched native window capture (`screencapture -x -o -l<window-id>`) of an isolated copy
+of Vane 0.3.2-nightly.20261228.1 with its own bundle id and a disposable `VANE_DATA_DIR`:
+two demo Spaces, public pages only, no accounts, favicons fetched before capture. Resized to
+1600 px wide (Little Vane 1400 px) and encoded with `cwebp -q 82`. The same files are in
+`docs/images/` on `main`.
+
+| Capture | Mode | Page |
+| --- | --- | --- |
+| `default-style.webp` | Default style | [Wikipedia: Aurora](https://en.wikipedia.org/wiki/Aurora) in the Explore Space |
+| `streamlined.webp` | Streamlined style | Same page |
+| `mac-style.webp` | Mac style | Same page |
+| `toolbar.webp` | View → Show Toolbar | Same page |
+| `no-border.webp` | Toolbar, no window border | Same page |
+| `dark.webp` | Explore Space set to Dark | [MDN: CSS](https://developer.mozilla.org/en-US/docs/Web/CSS) |
+| `little-vane.webp` | Little Vane | [Wikipedia: Aurora](https://en.wikipedia.org/wiki/Aurora) |
