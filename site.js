@@ -213,15 +213,15 @@
       }
     });
   }
-  // byearc toast: a gentle ask to vote for Vane, shown once until dismissed.
+  // Star toast: a gentle ask for a GitHub star, or a byearc vote, shown once until dismissed.
   let seen = false;
   try { seen = localStorage.byearcToast === 'done'; } catch (error) { /* private mode: show it */ }
   if (!seen && document.body.dataset.page !== 'arc') { // arc.html: people arriving there haven't tried Vane yet
     const toast = document.createElement('aside');
     toast.className = 'toast';
-    toast.setAttribute('aria-label', 'Vote for Vane');
-    toast.innerHTML = '<p><strong>Enjoying Vane?</strong> Vote for it and leave a review on byearc.</p>'
-      + '<a class="toast-cta" href="https://byearc.com/browsers/vane" target="_blank" rel="noopener">Vote on byearc</a>'
+    toast.setAttribute('aria-label', 'Support Vane');
+    toast.innerHTML = '<p><strong>Enjoying Vane?</strong> Star it on GitHub, or <a href="https://byearc.com/browsers/vane" target="_blank" rel="noopener">vote on byearc</a>.</p>'
+      + '<a class="toast-cta" href="https://github.com/notnaki/vane" target="_blank" rel="noopener">Star on GitHub</a>'
       + '<button class="toast-close" type="button" aria-label="Dismiss">&times;</button>';
     const done = () => {
       try { localStorage.byearcToast = 'done'; } catch (error) { /* private mode */ }
@@ -229,7 +229,7 @@
       setTimeout(() => toast.remove(), 400);
     };
     toast.querySelector('.toast-close').addEventListener('click', done);
-    toast.querySelector('.toast-cta').addEventListener('click', done);
+    toast.querySelectorAll('a').forEach((a) => a.addEventListener('click', done));
     document.body.append(toast);
     setTimeout(() => { toast.dataset.shown = 'true'; }, 4000);
   }
