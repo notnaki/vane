@@ -126,27 +126,34 @@ a replacement for the native app icon.
 10 November 2026. The homepage blends it into a dark lilac backdrop. It contains
 no app UI; product windows remain unmodified native app captures.
 
-## Homepage session video — 11 November 2026
+## Homepage session video — 30 December 2026
 
-`vane-session.webm` and its `vane-session.mp4` fallback contain a 20-second,
-silent recording of installed Vane `0.1.1-nightly.20261110.1` (build 623).
-It switches from the NASA Mars page to a Studio Space, opens Linear and Figma
-side by side, and brings a smaller Little Vane article forward for a quick read.
-The pointer uses varied curved paths and brief corrections; input is scripted
-against the disposable instance. macOS menus and desktop chrome are excluded.
+`vane-session.mp4` is a 29-second, silent, looping recording of Vane
+0.3.2-nightly.20261228.1, H.264, 1600 × 1050 at 60 fps. There is no WebM: Safari on
+Macs without AV1 hardware (M1, M2) picks an AV1 file and then shows nothing.
+It opens a page from the command bar, switches Spaces, drags a tab into Split
+View, peeks at a link, and opens a link in Little Vane.
 
-The recording uses a separate data directory and uniquely identified app copy.
-The app binary is unchanged (SHA-256
-`16eb83e96deec152a02f0605b44e7c308cc9d82f6d479e0ab1aecdce3966bc52`).
-Automatic Picture in Picture is disabled only in that demo instance to keep
-Figma’s page video from floating over the recording.
+The footage is the app itself, recorded with ScreenCaptureKit from a separately
+signed copy with its own bundle id and a disposable `VANE_DATA_DIR`: three demo
+Spaces, public pages only, no accounts. Only that copy's windows are captured, so
+no desktop, Dock or menu bar is in frame. Pointer, typing and scrolling are scripted.
+The coloured backdrop, camera moves, captions and pointer are added afterwards, and
+page loads are cut short. App and website pixels are otherwise unchanged.
 
-Exports are proportionally scaled to 1600 × 1050 at 30 fps. The WebM’s alpha
-comes from the actual native window silhouette in `vane-session-poster.png`;
-the MP4 uses the same silhouette over a dark surface. There is no additional
-CSS corner rounding or redrawn app UI. The homepage pauses playback offscreen,
-preserves a visitor’s manual pause, and leaves playback manual with Reduce Motion.
+The pages shown are [Quanta Magazine](https://www.quantamagazine.org/),
+[NASA Earth Observatory](https://earthobservatory.nasa.gov/), [Linear](https://linear.app/),
+[Typewolf](https://www.typewolf.com/), [The Public Domain Review](https://publicdomainreview.org/)
+and [Wikipedia: Aurora](https://en.wikipedia.org/wiki/Aurora) (CC BY-SA 4.0). They keep their
+own branding and content; their appearance does not imply endorsement.
 
+`vane-session-poster.webp` is the first frame. Playback stays manual with Reduce Motion
+or data saving on.
+
+`vane-session-readme.avif` is the same loop for the README on `main`, because GitHub removes
+`<video>`. It is 1080 px wide at 30 fps with a keyframe every 10 frames: Safari decodes
+each AVIF frame from the last keyframe, so longer gaps play as a slideshow there. Keep it
+under 5 MB for GitHub's image proxy.
 
 ## Delivery optimisation — 11 November 2026
 
@@ -156,7 +163,6 @@ The original PNGs remain preserved. Capture derivatives retain their native
 Display P3 ICC profiles and alpha corners; no controls are redrawn or cropped.
 The homepage magnifier uses the 1536-pixel source for legibility.
 
-`vane-session-poster.webp` is a 1600-pixel derivative of the native video poster.
 `sunlight.webp` compresses the decorative background. The small `app-icon-*.webp`
 files are proportional derivatives of `../app-icon.png`, whose original bytes
 remain unchanged. Cormorant and Pinyon are delivered as WOFF2 using the same
