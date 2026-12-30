@@ -12,11 +12,12 @@ import Foundation
 
     let rows: [Row]
 
-    init(tabs: [Tab], splits: [Split], shape: Pins, unlocked: Set<UUID> = [], tabTrees: Bool = false) {
+    init(tabs: [Tab], splits: [Split], shape: Pins, unlocked: Set<UUID> = [],
+         open: Set<String> = [], tabTrees: Bool = false) {
         let tabsByID = Dictionary(tabs.map { ($0.id.uuidString, $0) },
                                   uniquingKeysWith: { first, _ in first })
         let leadsByPane = Self.splitLeads(tabs: tabs, splits: splits)
-        var visibleRows = shape.visible(unlocked: unlocked)
+        var visibleRows = shape.visible(unlocked: unlocked, open: open)
         if tabTrees, shape.entries.contains(where: { $0.branch != nil }) {
             var excluded = Set(leadsByPane.keys.map(\.uuidString))
             for row in visibleRows where row.entry.tab != nil && tabsByID[row.id]?.kind != .today {
@@ -38,6 +39,27 @@ import Foundation
             return Row(visible: visible, tab: tab)
         }
     }
+    /// Whether two orders differ only by tabs that came out from under a folder closed in
+    /// both, or went back in: a page behind it loaded or was unloaded.
+    static func movedUnderClosedFolders(from old: [Row], to new: [Row]) -> Bool {
+        func headers(_ rows: [Row]) -> [String: String] {
+            var header: String?, out: [String: String] = [:]
+            for row in rows {
+                if let folder = row.visible.entry.folder { header = folder.collapsed ? row.id : nil }
+                else if row.visible.depth > 0, let header { out[row.id] = header }
+            }
+            return out
+        }
+        let before = headers(old), after = headers(new)
+        let was = Set(old.map(\.id)), now = Set(new.map(\.id))
+        let closedBefore = Set(old.filter { $0.visible.entry.folder?.collapsed == true }.map(\.id))
+        let closedAfter = Set(new.filter { $0.visible.entry.folder?.collapsed == true }.map(\.id))
+        let came = now.subtracting(was), went = was.subtracting(now)
+        return !(came.isEmpty && went.isEmpty)
+            && came.allSatisfy { after[$0].map(closedBefore.contains) == true }
+            && went.allSatisfy { before[$0].map(closedAfter.contains) == true }
+    }
+
     /// Shared by row filtering and pending-editor ownership. Preserve the first
     /// containing split even when restored split membership overlaps.
     static func splitLeads(tabs: [Tab], splits: [Split]) -> [UUID: UUID] {

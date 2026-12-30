@@ -133,7 +133,7 @@ extension TabStore {
         guard !pinnedSectionCollapsed else { return .init(kind: .pinned, ids: []) }
         let live = Dictionary(tabs.map { ($0.id.uuidString, $0.id) }, uniquingKeysWith: { a, _ in a })
         return .init(kind: .pinned,
-                     ids: pins.visible(unlocked: unlockedFolders).compactMap { $0.entry.tab.flatMap { live[$0] } }.filter(hasRow))
+                     ids: pins.visible(unlocked: unlockedFolders, open: openPins).compactMap { $0.entry.tab.flatMap { live[$0] } }.filter(hasRow))
     }
 
     /// Whether a tab has a row of its own. A split draws one row between all of its panes, at

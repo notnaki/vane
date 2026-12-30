@@ -61,6 +61,7 @@ import Foundation
         let today: Pins
         let stashedShapes: [UUID: [Pins]]
         let unlocked: Set<UUID>
+        let open: Set<String>
         let tabTrees: Bool
     }
 
@@ -97,14 +98,16 @@ import Foundation
 
     func resolve(in store: TabStore, shape: Pins, tabTrees: Bool = false) -> Snapshot {
         let unlocked = store.unlockedFolders
+        // Today's folders fold everything away: its tabs sleep and archive by themselves.
+        let open = tabTrees || !shape.entries.contains { $0.folder?.collapsed == true } ? [] : store.openPins
         let next = Key(owner: ObjectIdentifier(store), tabs: store.tabs.map(ObjectIdentifier.init),
             kinds: store.tabs.map(\.kind), panes: store.splits.map(\.tabs), shape: shape,
             pins: store.pins, today: store.todayShape,
-            stashedShapes: store.stashes.mapValues { [$0.pins, $0.todayShape] }, unlocked: unlocked, tabTrees: tabTrees)
+            stashedShapes: store.stashes.mapValues { [$0.pins, $0.todayShape] }, unlocked: unlocked, open: open, tabTrees: tabTrees)
         if key == next, let snapshot { return snapshot }
         let accessible = store.accessibleTabs
         let rows = SidebarRows(tabs: accessible, splits: store.splits,
-            shape: shape, unlocked: unlocked, tabTrees: tabTrees).rows
+            shape: shape, unlocked: unlocked, open: open, tabTrees: tabTrees).rows
         var expandedRows: [SidebarRows.Row] = []
         if shape.entries.contains(where: { $0.folder?.collapsed == true }) {
             var expanded = shape

@@ -930,7 +930,10 @@ package struct TitleReveal: Equatable, Sendable {
     package var stays: Bool { kind != .today }
     /// True while this tab has no live page. Sidebar rows observe this without waking it.
     @Published package private(set) var suspended = false {
-        didSet { if suspended { previewSnapshot = nil } }
+        didSet {
+            if suspended { previewSnapshot = nil }
+            if suspended != oldValue, kind == .pinned { TabStore.pinnedPageChanged(self) }
+        }
     }
     /// A crashed/restored page may only be opened by an explicit user action.
     @Published package private(set) var needsRecovery = false
