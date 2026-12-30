@@ -119,7 +119,9 @@ skip the wait. Drop onto a closed folder to put it inside.
 
 **Folders.** Rest the pointer on a collapsed folder to see its tabs in a panel, each with
 when you last visited it. Type in **Search *folder*…** to filter, press <kbd>Return</kbd>
-to open the first match, or click a row. Locked folders don't preview. To move tabs out of
+to open the first match, or click a row. Locked folders don't preview. A closed
+Pinned folder keeps showing the tabs whose pages are loaded, so none sits in memory
+forgotten; press a row's **−** to unload its page and tuck it away. To move tabs out of
 a folder, drag them into the empty space below the last row, onto **New Tab** (top of
 Today), or choose **Remove from Folder**. Empty Today folders disappear; empty Pinned folders stay. Drag the empty space
 below Today to move the window.

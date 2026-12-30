@@ -413,10 +413,11 @@ package struct Pins: Codable, Equatable, Sendable {
         }
     }
 
-    /// What the sidebar draws: unfolded rows and arrivals previewed by collapsed live folders.
+    /// What the sidebar draws: unfolded rows, and under a collapsed folder the rows it keeps
+    /// showing: a live folder's arrivals, and the tabs in `open` (see `TabStore.openPins`).
     package var visible: [Visible] { visible(unlocked: []) }
 
-    func visible(unlocked: Set<UUID>) -> [Visible] {
+    func visible(unlocked: Set<UUID>, open: Set<String> = []) -> [Visible] {
         let index = TraversalIndex(entries)
         let locked = index.lockedRows(in: entries, unlocked: unlocked)
         var out: [Visible] = []
@@ -427,11 +428,13 @@ package struct Pins: Codable, Equatable, Sendable {
             if let f = entries[i].folder, f.collapsed || (f.requiresAuthentication == true && !unlocked.contains(f.id)) {
                 var end = i + 1
                 while end < entries.count, index.contains(end, under: i) { end += 1 }
-                if f.collapsed, f.live != nil,
-                   f.requiresAuthentication != true || unlocked.contains(f.id) {
-                    for child in (i + 1)..<end where entries[child].parent == f.id {
-                        guard entries[child].tab != nil, entries[child].liveArrival == true else { continue }
-                        out.append(Visible(entry: entries[child], depth: index.depths[child]))
+                // `locked` covers this folder's own lock too. One step in, however deep the
+                // tab sits: the folders between are not drawn.
+                for child in (i + 1)..<end {
+                    guard let tab = entries[child].tab, !locked.contains(tab) else { continue }
+                    let arrived = f.live != nil && entries[child].parent == f.id && entries[child].liveArrival == true
+                    if arrived || open.contains(tab) {
+                        out.append(Visible(entry: entries[child], depth: index.depths[i] + 1))
                     }
                 }
                 i = end
@@ -618,6 +621,15 @@ package struct Pins: Codable, Equatable, Sendable {
 
     package mutating func toggle(folder id: UUID) { edit(folder: id) { $0.collapsed.toggle() } }
 
+    /// Opens every folder around a row, for one dropped beside a tab its closed folder keeps
+    /// showing: the row would vanish into the folder otherwise.
+    mutating func unfold(around id: String) {
+        guard let i = index(of: id) else { return }
+        for folder in ancestors(of: i) where self.folder(folder)?.collapsed == true {
+            edit(folder: folder) { $0.collapsed = false }
+        }
+    }
+
     /// Bring the section in line with the tabs that are actually pinned: forget rows whose
     /// tab has gone, and take in any pinned tab nothing knows about yet — at the top level,
     /// at the end, which is where `TabStore.move` drops one.
@@ -754,7 +766,11 @@ extension TabStore {
         syncShapes()
         guard let kind = tabs.first(where: { $0.id == id })?.kind,
               let shape = TabStore.shape(of: kind) else { return }
-        self[keyPath: shape].move(id.uuidString, next: target.uuidString, after: after)
+        var moved = self[keyPath: shape]
+        let from = moved.folder(holding: id.uuidString)?.id
+        moved.move(id.uuidString, next: target.uuidString, after: after)
+        if moved.folder(holding: id.uuidString)?.id != from { moved.unfold(around: id.uuidString) }
+        self[keyPath: shape] = moved
         applyOrder(kind)
     }
 
@@ -966,11 +982,17 @@ extension TabStore {
         // there is no row here to move and it is placed by where the drop was instead.
         if let from = holder(of: id), from != shape,
            let spot = self[keyPath: shape].spot(next: to, after: after) {
-            move(folder: id, from: from, to: shape, at: spot)
+            if move(folder: id, from: from, to: shape, at: spot) {
+                Motion.list { self[keyPath: shape].unfold(around: id.uuidString) }
+                savePins()
+            }
             return
         }
         Motion.list {
-            self[keyPath: shape].move(id.uuidString, next: to, after: after)
+            var moved = self[keyPath: shape]
+            moved.move(id.uuidString, next: to, after: after)
+            moved.unfold(around: id.uuidString)
+            self[keyPath: shape] = moved
             applyOrder(kind(of: shape))
         }
         savePins()
@@ -1025,6 +1047,7 @@ extension TabStore {
         syncShapes()
         let folder = Motion.list { () -> Folder? in
             let made = self[keyPath: shape].newFolder(next: next)
+            if let made { self[keyPath: shape].unfold(around: made.id.uuidString) }
             if let made, let tab { self[keyPath: shape].move(tab.uuidString, into: made.id) }
             applyOrder(kind(of: shape))
             return made
@@ -1033,6 +1056,35 @@ extension TabStore {
         renamingFolder = folder?.id
         if let folder { axAnnounce("New folder \(folder.name).") }
         return folder
+    }
+
+    /// The pinned tabs a closed folder keeps showing, as Arc does: the one on screen and every
+    /// one with its page loaded. The current Space's pinned tabs never go to sleep, so a page
+    /// left behind a closed folder would hold its memory with nothing to show for it. A split
+    /// is one row, so one open pane shows it.
+    static func openPins(_ tabs: [Tab], current: Tab.ID?, splits: [Split]) -> Set<String> {
+        let pinned = tabs.filter { $0.kind == .pinned }
+        var open = Set(pinned.filter { !$0.suspended || $0.id == current }.map(\.id))
+        for split in splits where split.tabs.contains(where: open.contains) { open.formUnion(split.tabs) }
+        return Set(open.map(\.uuidString))
+    }
+    var openPins: Set<String> { TabStore.openPins(tabs, current: current, splits: splits) }
+
+    /// A pinned page loaded or went: its row comes out from under a closed folder, or goes
+    /// back in. A tab does not publish to the sidebar by itself, and a swipe's captured
+    /// preview of another Space draws the same rows.
+    static func pinnedPageChanged(_ tab: Tab) {
+        for store in all {
+            let shape = store.tabs.contains { $0 === tab } ? store.pins
+                : store.stashes.values.first { $0.tabs.contains { $0 === tab } }?.pins
+            guard let shape, let i = shape.index(of: tab.id.uuidString),
+                  shape.ancestors(of: i).contains(where: { shape.folder($0)?.collapsed == true }) else { continue }
+            // Never in an animation of its own: this runs partway through `current`'s didSet,
+            // where opening one makes SwiftUI draw the half-made switch. The list glides by
+            // itself; see `SidebarRows.movedUnderClosedFolders`.
+            store.sidebarPreviewInvalidated.send()
+            store.dropFoldedSelection()
+        }
     }
 
     /// Folding is a list change like any other, so the rows under it collapse and the ones

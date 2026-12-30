@@ -930,7 +930,10 @@ package struct TitleReveal: Equatable, Sendable {
     package var stays: Bool { kind != .today }
     /// True while this tab has no live page. Sidebar rows observe this without waking it.
     @Published package private(set) var suspended = false {
-        didSet { if suspended { previewSnapshot = nil } }
+        didSet {
+            if suspended { previewSnapshot = nil }
+            if suspended != oldValue, kind == .pinned { TabStore.pinnedPageChanged(self) }
+        }
     }
     /// A crashed/restored page may only be opened by an explicit user action.
     @Published package private(set) var needsRecovery = false
@@ -5712,7 +5715,10 @@ package struct Stash {
             // Both parking in place and sending home close the page being shown. Hand over
             // to the most recent tab whose page is still up: nothing is woken, and the
             // column is bare only when no other page is open.
-            defer { if current == id { current = openHandover(excluding: id) } }
+            defer {
+                if current == id { current = openHandover(excluding: id) }
+                dropFoldedSelection()   // its row may have gone into a closed folder
+            }
             // Arc's rule: a pinned row remembers the url it was pinned at, and this press
             // puts it back there. It is the middle step of three — page → home → unpin.
             if sendHome(tab) { return }

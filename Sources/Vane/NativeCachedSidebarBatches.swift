@@ -1231,10 +1231,13 @@ private final class NativeBatchMouseObservation {
             && previousOrder.map(\.id) != rows.map(\.id)
         // The update itself is always immediate: SwiftUI lays every row out once, where it
         // ends. The list's motion is then played by Core Animation, from where each owner
-        // was drawn to that rest. A reorder that names no animation still glides quickly.
+        // was drawn to that rest. A reorder that names no animation still glides quickly, and
+        // so does a row that a closed folder starts or stops showing.
+        let named = transaction.nativeSidebarFlip ?? transaction.animation.map(NativeSidebarFlip.init(approximating:))
+        let glides = named == nil && sameScope
+            && (reorderedOnly || SidebarRows.movedUnderClosedFolders(from: previousOrder, to: rows))
         motion = !sameScope || transaction.disablesAnimations || reduced || window == nil ? nil
-            : transaction.nativeSidebarFlip ?? transaction.animation.map(NativeSidebarFlip.init(approximating:))
-                ?? (reorderedOnly ? NativeSidebarFlip(approximating: Look.quick) : nil)
+            : named ?? (glides ? NativeSidebarFlip(approximating: Look.quick) : nil)
         let animatesDisclosure = motion != nil
         generation &+= 1
         needsReconcile = true
@@ -1326,7 +1329,9 @@ private final class NativeBatchMouseObservation {
         foldExcess.removeAll()
         if let motion {
             // Rows a fold hides roll up beneath their header before they go.
-            var closingFolders: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
+            // `edge` as above, seen the other way round: rows roll up under the last row above
+            // them that stays, which is the header or a tab the closed folder keeps showing.
+            var closingFolders: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart, edge: Int)] = []
             for (index, row) in previousOrder.enumerated() {
                 closingFolders.removeAll { $0.depth >= row.visible.depth }
                 if let ancestor = closingFolders.last, !authorizedRowIDs.contains(row.id), modelIDs.contains(row.id),
@@ -1339,8 +1344,11 @@ private final class NativeBatchMouseObservation {
                                                             width: bounds.width, height: Look.rowHeight)) {
                     let geometry = SidebarFolderRolloutGeometry(distance: ancestor.distance,
                         headerID: ancestor.id, animation: motion.animation,
-                        clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start, closing: true)
+                        clipTop: CGFloat(ancestor.edge - index) * pitch, start: ancestor.start, closing: true)
                     groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: geometry))
+                }
+                if authorizedRowIDs.contains(row.id) {
+                    for i in closingFolders.indices { closingFolders[i].edge = index + 1 }
                 }
                 if let folder = row.visible.entry.folder, !folder.collapsed,
                    let current = rowIndexByID[row.id].map({ rows[$0] }),
@@ -1362,7 +1370,7 @@ private final class NativeBatchMouseObservation {
                         foldExcess.append((header, CGFloat(hiddenCount) * pitch - distance))
                     }
                     closingFolders.append((row.visible.depth, index, row.id, distance,
-                        NativeSidebarRolloutStart(animation: motion.animation)))
+                        NativeSidebarRolloutStart(animation: motion.animation), index + 1))
                 }
             }
         }
@@ -1427,7 +1435,7 @@ private final class NativeBatchMouseObservation {
         // Mounts the owners this update brings into view, so they join the motion too.
         reconcileLastGeometry()
         if let motion {
-            play(motion, moves: moves, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
+            play(motion, moves: moves, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil || glides)
         }
         refreshClip()
     }

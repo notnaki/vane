@@ -879,8 +879,21 @@ package struct SpacePreviewList: View, Equatable {
                   let pr = live?.row(of: url.absoluteString, in: folder) else { return nil }
             return (tab.id, pr)
         }, uniquingKeysWith: { first, _ in first })
+        // The rows the live sidebar will keep under its closed folders on arrival. A saved
+        // Space has only the tab it lands on, with its split: the others come back asleep.
+        var open: Set<String> = []
+        if let tabs {
+            open = TabStore.openPins(tabs, current: selectedID, splits: splits)
+        } else if let landing, diskTabs[landing].kind == .pinned {
+            open = [String(diskTabs[landing].index)]
+            func page(_ url: URL) -> String { (capturedSaved[url.absoluteString]?.page ?? url).absoluteString }
+            let landed = page(diskTabs[landing].url)
+            if let split = TabStore.savedSplits(in: space.id, profileID: space.profileID).first(where: { $0.urls.contains(landed) }) {
+                for tab in diskTabs where tab.kind == .pinned && split.urls.contains(page(tab.url)) { open.insert(String(tab.index)) }
+            }
+        }
         let pinned = Self.section(space: space, kind: .pinned, tabs: self.liveTabs,
-                                  liveShape: state?.pins, splits: splits, live: live, unlocked: unlocked)
+                                  liveShape: state?.pins, splits: splits, live: live, unlocked: unlocked, open: open)
         let today = Self.section(space: space, kind: .today, tabs: self.liveTabs,
                                  liveShape: state?.todayShape, splits: splits, live: nil, unlocked: unlocked)
         pinnedAvailable = !pinned.rows.isEmpty
@@ -1135,7 +1148,8 @@ package struct SpacePreviewList: View, Equatable {
     /// Disk shapes name URLs; live shapes name Tab IDs, so restore the former with the
     /// same counted URL mapping as the real section (duplicates remain distinct).
     private static func section(space: Space, kind: TabKind, tabs: [Tab]?,
-                                liveShape: Pins?, splits: [Split], live: LiveFoldersState?, unlocked: Set<UUID>)
+                                liveShape: Pins?, splits: [Split], live: LiveFoldersState?, unlocked: Set<UUID>,
+                                open: Set<String> = [])
         -> (rows: [Row], folderCount: Int) {
         let urls = kind == .pinned ? space.pinnedTabURLs ?? [] : space.tabURLs
         let loaded = tabs?.filter { $0.kind == kind }
@@ -1155,7 +1169,7 @@ package struct SpacePreviewList: View, Equatable {
         let byID = Dictionary(uniqueKeysWithValues: opened.map { ($0.id, $0.url) })
         let liveByID = Dictionary(uniqueKeysWithValues: (loaded ?? []).map { ($0.id.uuidString, $0) })
         let strip = (tabs ?? []).map { ($0.id, $0.kind) }
-        let visibleRows = shape.visible(unlocked: unlocked)
+        let visibleRows = shape.visible(unlocked: unlocked, open: open)
         let arrivalFolders = Set(visibleRows.compactMap {
             $0.entry.liveArrival == true ? $0.entry.parent : nil
         })
