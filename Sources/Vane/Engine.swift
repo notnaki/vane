@@ -153,6 +153,13 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return requested(super.go(to: item), own: false)
     }
 
+    /// WebKit's swipe is about to go to `item` by itself, past the overrides above.
+    func willSwipe(to item: WKBackForwardListItem) {
+        leaveReader(for: item)
+        // No target: an in-page step never commits, so nothing would release the guard.
+        navigationOwner?.prepareNavigation(to: nil)
+    }
+
     static let messageName = "vanelinkcontext"
     static let world = WKContentWorld.vane
     static let script = """
@@ -1634,10 +1641,11 @@ package struct TitleReveal: Equatable, Sendable {
         // Vane started this load (address bar, reload, history, an extension), not the page:
         // it is never a password submission's own navigation.
         followedSubmission = nil
-        guard !tornDown, !suspended, let url else { return }
-        httpsOnlyContinuation = nil
+        guard !tornDown, !suspended else { return }
         // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
-        if url.host != CaptivePortal.probe.host { portalChain = false }
+        if url?.host != CaptivePortal.probe.host { portalChain = false }
+        guard let url else { return }
+        httpsOnlyContinuation = nil
         if committedURL == nil {
             initialRequestedURL = url
             if !editing { address = url.absoluteString }
