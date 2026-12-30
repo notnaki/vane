@@ -526,7 +526,7 @@ presses.
 
 WebKit has `requestPointerLock()` but refuses it unless its delegate answers the private
 `_webViewDidRequestPointerLock:completionHandler:`. Vane allows it with no question, as Chrome
-does, for a page on screen in the key window. WebKit itself asks for a click first (not when the
+does, for a page on screen in the key window. WebKit itself asks for a click or key first (not when the
 page let go by itself before) and for the keyboard focus, honors a frame's `allow-pointer-lock` sandbox flag,
 and lets go on Escape, on a sheet, and when the page loses its focus, window or document. While
 a page has the pointer, Escape goes to it before Vane's own uses of the key (stop loading, close
