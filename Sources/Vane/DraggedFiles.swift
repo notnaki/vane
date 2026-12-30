@@ -33,6 +33,8 @@ import WebKit
         // Files alone, none of them readable: files from the Mac, not dropped yet. A picture
         // dragged from a page also has its address and markup.
         const kinds = this.types;
+        // A drop or a paste hands out the files themselves: what is missing then stays missing.
+        if (window.event && /^(?:drop|paste)$/.test(window.event.type)) return items;
         if (items.length || !types.length || kinds.length !== 1 || kinds[0] !== 'Files' || this.files.length) return items;
         if (!lists.has(this)) {
           const own = { length: value(types.length), add: value(() => null), remove: value(() => {}), clear: value(() => {}) };
@@ -54,7 +56,7 @@ import WebKit
         web.perform(run, with: "dispatchEvent(new CustomEvent('\(event)', { detail: \(String(decoding: data, as: UTF8.self)) }))", with: nil)
     }
 
-    /// By name alone, as Chrome does; a folder has none.
+    /// By name alone, never opening the file; most folders have none.
     static func type(_ path: String) -> String {
         UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType ?? ""
     }
