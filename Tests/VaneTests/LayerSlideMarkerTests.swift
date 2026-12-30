@@ -143,6 +143,7 @@ import XCTest
         }
         /// What `Windows.hop` does to the peek.
         func hop(_ from: TabStore, to: TabStore) {
+            to.sidebarShown = false
             to.sidebarPeeking = true
             to.sidebarPresentationRevision &+= 1
             from.sidebarPeeking = false
@@ -153,7 +154,13 @@ import XCTest
             shown.store = to
         }
         try await settle(.milliseconds(300))
-        for (from, to, visit) in [(first, second, "first visit"), (second, first, "back"), (first, second, "again")] {
+        for (from, to, visit) in [(first, second, "first visit"), (second, first, "back"),
+                                  (first, second, "parked docked")] {
+            // The sidebar was hidden from the other profile since this one was last shown.
+            if visit == "parked docked" {
+                to.sidebarShown = true
+                try await settle(.milliseconds(300))
+            }
             hop(from, to: to)
             XCTAssertTrue(to.sidebarPeeking, visit)
             let deadline = ContinuousClock.now + .seconds(10)

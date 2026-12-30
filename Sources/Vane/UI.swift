@@ -774,7 +774,9 @@ private struct BrowserWindowContent: View {
         .animation(reduceMotion || batterySaver.isActive ? nil
                    : Look.floatingSidebarAnimation, value: peeking)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.appear, value: store.libraryOpen)
-        .onChange(of: store.sidebarShown) { peekTask?.cancel() }
+        // Only as it docks: a profile parked docked can come back hidden with a peek carried
+        // over, and this must not cancel the poll that peek has just started.
+        .onChange(of: store.sidebarShown) { if store.sidebarShown { peekTask?.cancel() } }
         // Opening the Library ends any peek in flight, for the same reason: the lights
         // belong to the rail's row now, not to a panel sliding in behind it.
         .onChange(of: store.libraryOpen) {
