@@ -83,7 +83,8 @@ extension SiteControlModel {
                 control: .zoom(PillState.zoomLabel(zoom) ?? "100%")),
             Row(id: .blocker, title: "Block Ads", glyph: "shield",
                 control: .toggle(blocking),
-                note: profileBlocking ? "This exact host in this profile. Changing it reloads the page." : "Blocking is off for this profile. Enable it in Privacy settings.",
+                note: adsAllowedOnce ? "Ads allowed once, until this tab leaves the site or closes."
+                    : profileBlocking ? "This exact host in this profile. Changing it reloads the page." : "Blocking is off for this profile. Enable it in Privacy settings.",
                 inert: !profileBlocking),
             Row(id: .blockerSettings, title: "Filter Lists and Diagnostics", glyph: "list.bullet.rectangle",
                 control: .action),
@@ -183,9 +184,9 @@ extension SiteControlModel {
     }
 
     /// Arc's Settings section: not every setting, only the ones this site has something to
-    /// say about. Developer Mode always; a permission once it has an answer; zoom once it is
-    /// off 100%; ad blocking once it is off here; an app once it may be opened. Everything
-    /// else waits in Site Settings, one click further in.
+    /// say about. Ad blocking (where the profile has it on) and Developer Mode always; a
+    /// permission once it has an answer; zoom once it is off 100%; an app once it may be
+    /// opened. Everything else waits in Site Settings, one click further in.
     package struct Setting: Identifiable, Equatable, Sendable {
         package let id: RowID
         package let title: String
@@ -197,8 +198,14 @@ extension SiteControlModel {
 
     package var settings: [Setting] {
         guard !siteless else { return [] }
-        var out = [Setting(id: .developer, title: "Developer Mode", value: developer ? "On" : "Off",
-                           glyph: "hammer.fill", on: developer)]
+        var out: [Setting] = []
+        if profileBlocking {
+            out.append(Setting(id: .blocker, title: "Block Ads",
+                               value: blocking ? "On" : adsAllowedOnce ? "Allowed Once" : "Always Allowed",
+                               glyph: blocking ? "shield.fill" : "shield.slash", on: blocking))
+        }
+        out.append(Setting(id: .developer, title: "Developer Mode", value: developer ? "On" : "Off",
+                           glyph: "hammer.fill", on: developer))
         let permissions: [(RowID, String, String, Bool?, Bool)] = [
             (.camera, "Camera", "camera.fill", camera, cameraOnce),
             (.microphone, "Microphone", "mic.fill", microphone, microphoneOnce),
@@ -221,9 +228,6 @@ extension SiteControlModel {
         }
         if let label = PillState.zoomLabel(zoom) {
             out.append(Setting(id: .zoom, title: "Zoom", value: label, glyph: "textformat.size", on: true))
-        }
-        if profileBlocking && !blocking {
-            out.append(Setting(id: .blocker, title: "Block Ads", value: "Off", glyph: "shield.slash", on: false))
         }
         if actAsChrome && !userAgentOverridden {
             out.append(Setting(id: .actAsChrome, title: "Act as Chrome", value: "On", glyph: "theatermasks.fill", on: true))

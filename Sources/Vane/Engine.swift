@@ -644,6 +644,10 @@ package struct TitleReveal: Equatable, Sendable {
             fresh = Tab.freshWebView(isPrivate: isPrivate, profileID: profileID)
         }
         existingWeb = fresh // attach() reads `web`, so publish the view first.
+        // A tab that slept on the site wakes with ads still allowed.
+        if adsAllowedOnceHost != nil {
+            Blocker.setPaused(true, for: fresh.configuration.userContentController, profileID: profileID)
+        }
         attach()
         return fresh
     }
@@ -1573,6 +1577,17 @@ package struct TitleReveal: Equatable, Sendable {
     /// `ActAsChrome.apply`.
     weak var actAsChromeOwn: WKNavigation?
     var actAsChromeRetries = 0
+    /// The exact host Site Controls' "Allow Once" let show ads, in this tab only. Ends when the
+    /// tab leaves that host or closes; never saved.
+    package var adsAllowedOnceHost: String? {
+        didSet {
+            guard adsAllowedOnceHost != oldValue else { return }
+            if let existingWeb {
+                Blocker.setPaused(adsAllowedOnceHost != nil, for: existingWeb.configuration.userContentController, profileID: profileID)
+            }
+            SiteChanges.shared.bump()
+        }
+    }
 
     /// A fragment link never starts a provisional load, so it must not hold the address.
     static func sameDocument(_ action: WKNavigationAction, from current: URL?) -> Bool {
@@ -3055,6 +3070,12 @@ package struct TitleReveal: Equatable, Sendable {
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         webView(w, decidePolicyFor: navigationAction) { [weak self] policy in
+            // Before the next site's first request, redirects included.
+            // ponytail: a download from another host ends it too; this can't tell it from a page yet.
+            if policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let self,
+               let host = self.adsAllowedOnceHost, navigationAction.request.url?.host()?.lowercased() != host {
+                self.adsAllowedOnceHost = nil
+            }
             guard policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let self,
                   let retry = ActAsChrome.apply(navigationAction, to: w, preferences: preferences, tab: self)
             else { decisionHandler(policy, preferences); return }

@@ -28,6 +28,11 @@ extension SiteControl {
         case .zoom: Zoom.reset(tab)
         case .blocker:
             guard Blocker.enabled(for: tab.profileID) else { return }
+            if tab.adsAllowedOnceHost != nil {
+                tab.adsAllowedOnceHost = nil
+                tab.reload()
+                return
+            }
             let excepted = Blocker.siteExceptions(for: tab.profileID).contains(host.lowercased())
             Blocker.setSiteException(host, allowed: !excepted, profileID: tab.profileID, recompile: false)
             // The rules can take seconds to build. A page opened meanwhile is left alone.
@@ -94,6 +99,14 @@ extension SiteControl {
         let all = ExternalApps.schemes(scope: scope)
         guard all.indices.contains(index) else { return }
         ExternalApps.forget(scope: scope, scheme: all[index])
+    }
+
+    /// Ads in this tab until it leaves the site. The switch (`act(.blocker)`) is the lasting one.
+    static func allowAdsOnce(on tab: Tab) {
+        let host = host(of: tab).lowercased()
+        guard stillShows(tab), !host.isEmpty, Blocker.enabled(for: tab.profileID, url: tab.currentURL) else { return }
+        tab.adsAllowedOnceHost = host
+        tab.reload()
     }
 
     /// The index-keyed way in, for `act` — which is keyed on `RowID` and has nothing else to
@@ -362,22 +375,44 @@ private struct SettingItem: View {
     })
 
     var body: some View {
-        Button(action: flip) {
-            HStack(spacing: Look.rowSpacing) {
-                Image(systemName: setting.glyph).font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(setting.on ? Self.onGlyph : Look.inkPrimary)
-                    .frame(width: Look.siteDisc, height: Look.siteDisc)
-                    .background(setting.on ? Look.ink(0.9) : Look.ink(0.16), in: .circle)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(setting.title).font(Look.heading).foregroundStyle(Look.inkPrimary).lineLimit(1)
-                    Text(setting.value).font(Look.caption).foregroundStyle(Look.inkTertiary).lineLimit(1)
+        if setting.id == .blocker, setting.on {
+            // Turning it off has two answers; turning it back on has one, and is a plain click.
+            Menu {
+                Section("Allow ads on \(SiteControl.host(of: tab))") {
+                    Button("Allow Once") { SiteControl.allowAdsOnce(on: tab) }
+                    Button("Always Allow", action: flip)
                 }
-                Spacer(minLength: 0)
-            }
-            .padding(Look.captionGap * 2)
-            .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.pillRadius))
-            .contentShape(.rect)
+            } label: { label }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .onHover { hovering = $0 }
+            .animation(Motion.reduced ? nil : Look.quick, value: hovering)
+            .help("Allow ads until this tab leaves the site, or always")
+            .accessibilityLabel(setting.title)
+            .accessibilityValue(setting.value)
+        } else {
+            button
         }
+    }
+
+    private var label: some View {
+        HStack(spacing: Look.rowSpacing) {
+            Image(systemName: setting.glyph).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(setting.on ? Self.onGlyph : Look.inkPrimary)
+                .frame(width: Look.siteDisc, height: Look.siteDisc)
+                .background(setting.on ? Look.ink(0.9) : Look.ink(0.16), in: .circle)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(setting.title).font(Look.heading).foregroundStyle(Look.inkPrimary).lineLimit(1)
+                Text(setting.value).font(Look.caption).foregroundStyle(Look.inkTertiary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Look.captionGap * 2)
+        .background(hovering ? chromeTheme.hovered : .clear, in: .rect(cornerRadius: Look.pillRadius))
+        .contentShape(.rect)
+    }
+
+    private var button: some View {
+        Button(action: flip) { label }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(Motion.reduced ? nil : Look.quick, value: hovering)

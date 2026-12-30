@@ -86,7 +86,7 @@ import VaneCore
                       profileID: UUID = ProfileManager.shared.active.id) {
         controllers.object(forKey: controller)?.list?.forEach(controller.remove)
         let previous = controllers.object(forKey: controller)
-        let on = enabled(for: profileID)
+        let on = enabled(for: profileID) && !paused.contains(controller)
         let next = on ? list(for: profileID) : nil
         next?.forEach(controller.add)
         let script = on ? scriptletScript(for: profileID) : nil
@@ -97,6 +97,16 @@ import VaneCore
         }
         controllers.setObject(Attachment(profileID: profileID, list: next, script: script), forKey: controller)
         ExtensionFilterBridge.apply(to: controller, profileID: profileID)
+    }
+
+    /// Controllers of tabs with ads allowed once. No rules at all, rather than rules with an
+    /// exception: that needs no compile, and the tab gets them back before it leaves the site.
+    private static let paused = NSHashTable<WKUserContentController>.weakObjects()
+
+    static func setPaused(_ on: Bool, for controller: WKUserContentController, profileID: UUID) {
+        guard paused.contains(controller) != on else { return }
+        if on { paused.add(controller) } else { paused.remove(controller) }
+        apply(to: controller, profileID: profileID)
     }
 
     /// Recompile from the current sources and reattach to every live web view. Cheap after
