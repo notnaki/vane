@@ -101,7 +101,7 @@ import XCTest
     func testThePageGetsFindFirstAndVaneOnlyWhatItLeaves() async throws {
         TestEnvironment.prepare()
         let store = TabStore(isPrivate: true, profileID: UUID())
-        let priorities = Keybindings.state.priorities, find = Keybindings.actions[.find]
+        let priorities = Keybindings.state.priorities, bindings = Keybindings.state.bindings, find = Keybindings.actions[.find]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
                               backing: .buffered, defer: false)     // never shown
         window.isReleasedWhenClosed = false
@@ -112,6 +112,7 @@ import XCTest
         bar.addItem(withTitle: "Find", action: #selector(Act.fire), keyEquivalent: "f").target = act
         Keybindings.actions[.find] = { direct += 1 }
         Keybindings.state.priorities[Command.find.rawValue] = nil
+        Keybindings.state.bindings[Command.find.rawValue] = nil
         // What the app's monitor and then AppKit do with a key: Vane, the page, the menu.
         func press(_ event: NSEvent) {
             if !Keybindings.handle(event), !web.performKeyEquivalent(with: event) { _ = bar.performKeyEquivalent(with: event) }
@@ -121,13 +122,15 @@ import XCTest
             monitor.map(NSEvent.removeMonitor)
             Keybindings.actions[.find] = find
             Keybindings.state.priorities = priorities
+            Keybindings.state.bindings = bindings
             web.removeFromSuperview()
             TabStore.all.removeAll { $0 === store }; SharedTabs.release(store.tabs)
         }
-        func commandF() throws -> NSEvent {
+        func commandF() throws -> NSEvent { try command("f", 3) }
+        func command(_ key: String, _ code: UInt16) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: "f", charactersIgnoringModifiers: "f",
-                isARepeat: false, keyCode: 3))
+                windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code))
         }
         func seen() async throws -> Int? { try await web.evaluateJavaScript("window.seen") as? Int }
         web.loadSimulatedRequest(URLRequest(url: URL(string: "https://find.test/")!), responseHTML: """
@@ -152,8 +155,13 @@ import XCTest
         press(try commandF())
         XCTAssertEqual([direct, menu], [1, 1], "Prefer Vane, chosen, never asks the page")
         Keybindings.state.priorities[Command.find.rawValue] = nil
+        // A key the user chose may be another menu item's too, so it goes straight to Find.
+        Keybindings.state.bindings[Command.find.rawValue] = Keybinding("p", .command)
+        press(try command("p", 35))
+        XCTAssertEqual([direct, menu], [2, 1], "nor does a key the user chose")
+        Keybindings.state.bindings = bindings
         window.makeFirstResponder(nil)
         press(try commandF())
-        XCTAssertEqual([direct, menu], [2, 1], "nor does a key pressed outside it")
+        XCTAssertEqual([direct, menu], [3, 1], "nor does a key pressed outside it")
     }
 }

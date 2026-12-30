@@ -852,8 +852,8 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         // unreachable there. Ceiling: doing better needs a JS keydown listener reporting
         // defaultPrevented back over a message handler, i.e. an async round-trip per key.
         if keepsKeyForResponder(b, in: event.window ?? NSApp.keyWindow) { return false }
-        // Not for a chord only `recorded` knows: the menu would never match it.
-        if b == chord, offersToPage(cmd, in: event.window ?? NSApp.keyWindow) { return false }
+        // The shipped keys only: one the user chose may be an earlier menu item's, or an editing key.
+        if b == cmd.defaultBinding, offersToPage(cmd, in: event.window ?? NSApp.keyWindow) { return false }
         action()
         return true
     }

@@ -355,8 +355,9 @@ Change any shortcut in **Settings → Shortcuts**. Choose **Prefer Website** to 
 focused page keep a key.
 
 <kbd>⌘F</kbd>, <kbd>⌘G</kbd>, and <kbd>⇧⌘G</kbd> go to the focused page first, so sites with
-their own search, such as Google Docs, open it. Vane's find bar opens everywhere else. Choose
-**Prefer Vane** for **Find** to always use Vane's, or **Edit → Find** to use it once.
+their own search, such as Google Docs, open it. Vane's find bar opens everywhere else. To
+always use Vane's, choose **Prefer Vane** for each of them, or change their keys. To use it
+once, choose **Edit → Find → Find…**.
 
 <kbd>Tab</kbd> and <kbd>⇧Tab</kbd> move through browser controls; <kbd>Return</kbd> or
 <kbd>Space</kbd> activates them. <kbd>Esc</kbd> closes search or Find and returns to the
