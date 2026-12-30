@@ -1870,6 +1870,7 @@ package struct TitleReveal: Equatable, Sendable {
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
         FullscreenNotice.hide(over: old, immediately: true)
+        if Tab.pointerHolder === old { Tab.pointerWasFreed(); FullscreenNotice.pointerFreed(over: old) }
         titleSettleTask?.cancel()
         titleSettleTask = nil
         CertificateTrust.navigationStarted(in: self)
@@ -2933,6 +2934,58 @@ package struct TitleReveal: Equatable, Sendable {
                                           profileID: profileID, privateTabID: isPrivate ? id : nil)
         completionHandler(SitePermissions.queried(name, scope: scope, tabID: id,
                                                   visible: w.window?.isVisible == true && !w.isOutOfSight))
+    }
+
+    /// The page that has the pointer (`requestPointerLock`), as 3D games and design tools do.
+    private(set) static weak var pointerHolder: WKWebView?
+
+    /// Unanswered, WebKit refuses every request. As in Chrome there is no question: WebKit has
+    /// already asked for a click and the keyboard focus, and it lets go by itself on Escape and
+    /// whenever the page loses its focus, its window or its document. No public API yet.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func pointerLockRequested(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard existingWeb === w, !tornDown, w.window?.isKeyWindow == true, !w.isOutOfSight else { return completionHandler(false) }
+        Tab.pointerHolder = w
+        completionHandler(true)
+        FullscreenNotice.pointerTaken(pageURL: currentURL, over: w)
+    }
+
+    @objc(_webViewDidLosePointerLock:)
+    func pointerLockLost(_ w: WKWebView) {
+        guard Tab.pointerHolder === w else { return }
+        Tab.pointerWasFreed()
+        FullscreenNotice.pointerFreed(over: w)
+    }
+
+    private static func pointerWasFreed() {
+        pointerHolder = nil
+        escapeDeadline?.cancel(); escapeDeadline = nil
+    }
+
+    /// When the Escape that went to the page was pressed, and what to do if the page is stuck.
+    private static var escapeSent: TimeInterval?
+    private static var escapeDeadline: DispatchWorkItem?
+
+    /// Escape gives the pointer back, and WebKit does that when the page gets the key. So it goes
+    /// there past everything else Escape does here: a page that never stops loading, or one in
+    /// a Peek, would otherwise keep the pointer.
+    package static func escapeFreesPointer(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53 else { return false }
+        // WebKit sends a key the page left alone through the app once more, and held down it
+        // repeats. The pointer is back by then, but it is still the same press.
+        if let escapeSent, event.isARepeat || event.timestamp == escapeSent { return true }
+        escapeSent = nil
+        guard let web = pointerHolder, let window = web.window, window === event.window else { return false }
+        escapeSent = event.timestamp
+        web.keyDown(with: event)
+        // Only a page that still runs gives it back on Escape; WebKit takes it from any that loses the focus.
+        let deadline = DispatchWorkItem { [weak web] in
+            if let web, pointerHolder === web { web.window?.makeFirstResponder(nil) }
+        }
+        escapeDeadline?.cancel()
+        escapeDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: deadline)
+        return true
     }
 
     #if compiler(>=6.4)

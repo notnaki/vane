@@ -159,14 +159,22 @@ import WebKit
     }
 
     var notice: NSPanel?
+    weak var pointerNotice: NSPanel?
 
     /// Whose page is on screen and the way out, for a few seconds, as Vane's own tabs show
     /// (FullscreenNotice).
     func noticeFullscreen(_ w: WKWebView) {
         notice?.orderOut(nil)
         notice = nil
-        guard w.fullscreenState == .inFullscreen, let screen = w.window?.screen ?? NSScreen.main else { return }
-        let label = NSTextField(labelWithString: WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]))
+        guard w.fullscreenState == .inFullscreen else { return }
+        showNotice(WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]), over: w)
+    }
+
+    func showNotice(_ text: String, over w: WKWebView) {
+        notice?.orderOut(nil)
+        notice = nil
+        guard let screen = w.window?.screen ?? NSScreen.main else { return }
+        let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         let size = label.fittingSize
         let frame = NSRect(x: screen.frame.midX - (size.width + 32) / 2, y: screen.frame.maxY - size.height - 64,
@@ -1000,6 +1008,26 @@ import WebKit
 
     func url(of origin: WKSecurityOrigin) -> URL? {
         URL(string: "\(origin.protocol)://\(origin.host)" + (origin.port == 0 ? "" : ":\(origin.port)"))
+    }
+
+    // MARK: Pointer
+
+    /// `requestPointerLock`, as in Vane's own tabs (Engine.swift).
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func pointerLockRequested(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard w.window?.isKeyWindow == true else { return completionHandler(false) }
+        completionHandler(true)
+        // In full screen the notice that says so stays, whatever the page does with the pointer.
+        if w.fullscreenState == .inFullscreen { return noticeFullscreen(w) }
+        showNotice(WebAppRules.pointerNotice(shown[ObjectIdentifier(w)]), over: w)
+        pointerNotice = notice
+    }
+
+    @objc(_webViewDidLosePointerLock:)
+    func pointerLockLost(_ w: WKWebView) {
+        guard let shown = pointerNotice, shown === notice else { return }
+        shown.orderOut(nil)
+        notice = nil
     }
 
     // MARK: Location

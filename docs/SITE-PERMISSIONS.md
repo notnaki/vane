@@ -526,6 +526,17 @@ these), and leaves full screen itself once Escape has been down for 1.5 seconds,
 page does. The full-screen notice then says to hold Esc, and comes back after three quick
 presses.
 
+## Pointer lock
+
+WebKit has `requestPointerLock()` but refuses it unless its delegate answers the private
+`_webViewDidRequestPointerLock:completionHandler:`. Vane allows it with no question, as Chrome
+does, for a page on screen in the key window. WebKit itself asks for a click or key first (not when the
+page let go by itself before) and for the keyboard focus, honors a frame's `allow-pointer-lock` sandbox flag,
+and lets go on Escape, on a sheet, and when the page loses its focus, window or document. While
+a page has the pointer, Escape goes to it before Vane's own uses of the key (stop loading, close
+a Peek), and a page that has not answered it within a second loses the keyboard focus and the
+pointer with it (tabs only). In full screen the full-screen notice stays. `PointerLockTests` never lets WebKit take the real pointer; that is tried by hand.
+
 ## MIDI devices
 
 System WebKit has no Web MIDI API. Vane adds one without patching WebKit: a page script
