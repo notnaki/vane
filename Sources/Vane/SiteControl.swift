@@ -83,6 +83,8 @@ package struct SiteControlModel: Equatable, Sendable {
     package var pictureInPicture = false
     package var zoom = 1.0
     package var blocking = true
+    /// Ads are allowed in this tab until it leaves the site. `blocking` is false meanwhile.
+    package var adsAllowedOnce = false
     package var profileBlocking = true
     package var reader = false
     package var readerAvailable = false
@@ -212,7 +214,8 @@ extension SiteControlModel {
         pictureInPicture = tab.pictureInPicture
         zoom = tab.zoom
         profileBlocking = Blocker.enabled(for: tab.profileID)
-        blocking = Blocker.enabled(for: tab.profileID, url: url)
+        adsAllowedOnce = tab.adsAllowedOnceHost == h.lowercased()
+        blocking = !adsAllowedOnce && Blocker.enabled(for: tab.profileID, url: url)
         reader = Reader.isOn(tab)
         readerAvailable = tab.readerAvailable
         translated = PageTranslation.isOn(tab)
