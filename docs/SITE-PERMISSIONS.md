@@ -289,6 +289,10 @@ changing it asks. What has no file of its own behind it (a picture from Photos, 
 page), or lies in a blocked location, gives a handle the page can read but not save to (a folder
 like that gives nothing). A drop on a frame inside the page gives nothing to the page around it.
 
+While files are still being dragged over a page, `dataTransfer.items` lists them as in Chrome:
+how many, and each one's type, but no name or contents until the drop. WebKit alone lists
+nothing there. A frame inside the page is told only that there is a file.
+
 Limits: `move()`, `remove()`
 and sync access handles are not supported on picked files; a handle survives a
 structured clone only when read from IndexedDB, as the value itself, in a record, or in a
