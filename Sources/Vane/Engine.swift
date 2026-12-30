@@ -153,6 +153,13 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return requested(super.go(to: item), own: false)
     }
 
+    /// WebKit's swipe is about to go to `item` by itself, past the overrides above.
+    func willSwipe(to item: WKBackForwardListItem) {
+        leaveReader(for: item)
+        // No target: an in-page step never commits, so nothing would release the guard.
+        navigationOwner?.prepareNavigation(to: nil)
+    }
+
     static let messageName = "vanelinkcontext"
     static let world = WKContentWorld.vane
     static let script = """

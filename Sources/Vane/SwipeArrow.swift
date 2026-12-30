@@ -2,8 +2,8 @@ import AppKit
 import WebKit
 
 /// Arc's two-finger back/forward swipe (#1047): the page stays where it is, and a dark
-/// circle with an arrow slides in from the edge you swipe from. Let go and the page goes
-/// back or forward at once, as ⌘[ and ⌘] would.
+/// circle with an arrow slides in from the edge you swipe from. Let go and the page it goes
+/// to shows at once, as a picture until WebKit has the page itself there.
 ///
 /// WebKit still runs the gesture. It knows what Vane cannot: whether the page took the
 /// sideways scroll itself (a carousel, a map, a spreadsheet), whether there is anywhere to
@@ -240,8 +240,9 @@ import WebKit
         CATransaction.commit()
     }
 
-    /// The fingers have lifted. Navigate now rather than after WebKit's slide-off animation:
-    /// its own navigation to the same item, when it comes, is then a no-op (tested).
+    /// The fingers have lifted. The cover shows at once; the navigation is WebKit's alone,
+    /// after its slide-off. Going there early made WebKit's a second one, to the page
+    /// already showing, which it answers by loading that page again (tested).
     func release(to item: WKBackForwardListItem?, in web: WKWebView) {
         reset()
         released = true
@@ -251,7 +252,7 @@ import WebKit
         // must not stay over the live page.
         let hide = hider()
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { hide() } }
-        if item != web.backForwardList.currentItem { web.go(to: item) }
+        (web as? LinkContextWebView)?.willSwipe(to: item)
     }
 
     static func on(_ web: WKWebView) -> SwipeArrow? {
