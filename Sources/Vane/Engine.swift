@@ -47,6 +47,11 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// to the page. None for promised files, which are copies, or for a drag that began in a page.
     package var droppedFiles: [String] = []
 
+    package override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        DraggedFiles.tell(self, sender)
+        return super.draggingEntered(sender)
+    }
+
     package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         droppedFiles = sender.draggingSource is WKWebView ? []
             : sender.draggingPasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
@@ -1132,6 +1137,8 @@ package struct TitleReveal: Equatable, Sendable {
         }
         // Every frame, page world: it does nothing unless the page's UA already says Chrome.
         c.addUserScript(WKUserScript(source: ActAsChrome.script, injectionTime: .atDocumentStart,
+                                    forMainFrameOnly: false, in: .page))
+        c.addUserScript(WKUserScript(source: DraggedFiles.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: false, in: .page))
         PasskeyRequests.install(on: c)
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,

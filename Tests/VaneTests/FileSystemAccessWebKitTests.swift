@@ -355,6 +355,27 @@ import XCTest
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
     }
 
+    func testFilesBeingDraggedAreListedBeforeTheDrop() async throws {
+        server.pages["/over"] = """
+            <body style="margin:0;height:400px"><script>
+            window.seen = {}; window.drops = [];
+            const note = event => {
+              seen[event.type] = [event.dataTransfer.types.join(), event.dataTransfer.items.length,
+                ...Array.from(event.dataTransfer.items, item => [item.kind, item.type, item.getAsFile()].join(':'))].join(' ');
+              event.preventDefault();
+            };
+            ondragenter = ondragover = note;
+            ondrop = event => { note(event); drops.push(1); };
+            </script>
+            """
+        let tab = try await load("/over")
+        tab.web.setFrameSize(NSSize(width: 400, height: 400))
+        try await drop([folder + "/readme.txt", folder + "/src"], on: tab)
+        let seen = try await js(tab, "return [seen.dragenter, seen.dragover, seen.drop].join(' | ')")
+        XCTAssertEqual(seen, "Files 2 file:text/plain: file:: | Files 2 file:text/plain: file:: | "
+            + "Files 2 file:text/plain:[object File] file::[object File]")
+    }
+
     private func drop(_ files: [String], on tab: Tab, from source: Any? = nil) async throws {
         let drag = Drag(files, source: source)
         defer { drag.draggingPasteboard.releaseGlobally() }
