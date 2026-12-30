@@ -208,6 +208,12 @@ public enum WebAppRules {
         return "Full screen" + (host.isEmpty ? "" : " · Browsing \(host)") + " · Press Esc to exit"
     }
 
+    /// The same for a page that took the pointer.
+    public static func pointerNotice(_ page: URL?) -> String {
+        let host = hostLabel(page)
+        return "\(host.isEmpty ? "This page" : host) hid your pointer · Press Esc to show it"
+    }
+
     // MARK: Search
 
     /// The words an app hands Vane to search for, with the engine chosen there. An `https` url

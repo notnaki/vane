@@ -1,0 +1,72 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import vane
+
+/// The answers only. WebKit is never let take the real pointer, and no window is ordered in:
+/// this one is off every display, so no notice shows either.
+@MainActor final class PointerLockTests: XCTestCase {
+    private final class Window: NSWindow {
+        var key = true
+        override var isKeyWindow: Bool { key }
+        override var isVisible: Bool { true }
+        override var occlusionState: NSWindow.OcclusionState { .visible }
+    }
+
+    private func ask(_ tab: Tab) throws -> Bool {
+        let selector = NSSelectorFromString("_webViewDidRequestPointerLock:completionHandler:")
+        XCTAssertTrue(tab.responds(to: selector), "WebKit refuses every request without it")
+        var answer: Bool?
+        let reply: @convention(block) (Bool) -> Void = { answer = $0 }
+        tab.perform(selector, with: tab.web, with: reply)
+        return try XCTUnwrap(answer)
+    }
+
+    func testAPageInTheKeyWindowGetsThePointerAndEscapeReachesItFirst() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let tab = Tab(isPrivate: true)
+        let window = Window(contentRect: NSRect(x: -20_000, y: -20_000, width: 400, height: 300),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tab.web
+        window.makeFirstResponder(tab.web)
+        defer { tab.tearDown(); window.contentView = nil; window.close() }
+
+        func escape(in target: NSWindow) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: target.windowNumber, context: nil, characters: "\u{1b}",
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        }
+        XCTAssertFalse(Tab.escapeFreesPointer(try escape(in: window)), "Escape is Vane's until a page has the pointer")
+
+        window.key = false
+        XCTAssertFalse(try ask(tab))
+        XCTAssertNil(Tab.pointerHolder)
+
+        window.key = true
+        XCTAssertTrue(try ask(tab))
+        XCTAssertTrue(Tab.pointerHolder === tab.web)
+        let press = try escape(in: window)
+        XCTAssertTrue(press.window === window)
+        XCTAssertTrue(Tab.escapeFreesPointer(press))
+
+        tab.perform(NSSelectorFromString("_webViewDidLosePointerLock:"), with: tab.web)
+        XCTAssertNil(Tab.pointerHolder)
+        XCTAssertFalse(Tab.escapeFreesPointer(press))
+
+        XCTAssertTrue(try ask(tab))
+        tab.tearDown()
+        XCTAssertNil(Tab.pointerHolder, "A closed page must not keep Escape")
+    }
+
+    func testTheNoticeNamesTheSiteAndTheWayOut() {
+        let page = URL(string: "https://user:secret@example.com/game?token=secret")
+        XCTAssertEqual(FullscreenNotice.text(pageURL: page, pointer: true, holdsEscape: false),
+                       "https://example.com hid your pointer · Press Esc to show it")
+        XCTAssertEqual(FullscreenNotice.text(pageURL: nil, pointer: true, holdsEscape: true),
+                       "This page hid your pointer · Press and hold Esc to show it")
+        XCTAssertEqual(FullscreenNotice.text(pageURL: page, pointer: false, holdsEscape: false),
+                       "Full screen · Browsing https://example.com · Press Esc to exit")
+    }
+}

@@ -257,6 +257,17 @@ A site in full screen can ask for keys that are normally Vane's, such as ⌘W or
 says **Press and hold Esc to exit**: hold it for a second and a half and you are out. ⌘Q, ⌘H
 and macOS's own shortcuts always stay yours.
 
+### Games that use the pointer to look around
+
+3D games, map viewers and design tools can take the pointer after you click in the page, so
+moving the mouse turns the view instead of running into the edge of the screen. This works in
+tabs and in Dock web apps, in full screen or not. Vane says which site hid your pointer.
+
+| To get the pointer back | |
+| --- | --- |
+| Press **Esc** | Always works, also while the page is still loading. If the site also took Esc in full screen, hold it. |
+| Switch to another tab, window or app, or open the command bar | The page lets go by itself. |
+
 ### MIDI devices
 
 Music sites that use Web MIDI work in Vane: piano and drum lessons, synth editors, notation

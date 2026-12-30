@@ -11,11 +11,18 @@ import WebKit
     private static var dismissal: DispatchWorkItem?
     private static var observations: [NSObjectProtocol] = []
 
-    package static func show(pageURL: URL?, over web: WKWebView) {
+    /// `pointer`: the page took the pointer (Pointer Lock), in full screen or not.
+    static func text(pageURL: URL?, pointer: Bool, holdsEscape: Bool) -> String {
+        let press = holdsEscape ? "Press and hold Esc" : "Press Esc"
+        if pointer { return "\(origin(pageURL) ?? "This page") hid your pointer · \(press) to show it" }
+        return "Full screen" + (origin(pageURL).map { " · Browsing \($0)" } ?? "") + " · \(press) to exit"
+    }
+
+    package static func show(pageURL: URL?, over web: WKWebView, pointer: Bool = false) {
         guard let window = web.window, let screen = window.screen else { return }
-        let context = origin(pageURL).map { " · Browsing \($0)" } ?? ""
-        let exit = DevicesHooks.holdsEscape(web) ? "Press and hold Esc to exit" : "Press Esc to exit"
-        let notice = "Full screen\(context) · \(exit)"
+        // A locked Escape is the page's only in full screen.
+        let holds = DevicesHooks.holdsEscape(web) && (!pointer || web.fullscreenState == .inFullscreen)
+        let notice = text(pageURL: pageURL, pointer: pointer, holdsEscape: holds)
         if owner === web, text == notice { return }    // it is up
         hide(immediately: true)
         text = notice

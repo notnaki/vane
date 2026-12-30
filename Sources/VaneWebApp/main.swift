@@ -165,8 +165,15 @@ import WebKit
     func noticeFullscreen(_ w: WKWebView) {
         notice?.orderOut(nil)
         notice = nil
-        guard w.fullscreenState == .inFullscreen, let screen = w.window?.screen ?? NSScreen.main else { return }
-        let label = NSTextField(labelWithString: WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]))
+        guard w.fullscreenState == .inFullscreen else { return }
+        showNotice(WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]), over: w)
+    }
+
+    func showNotice(_ text: String, over w: WKWebView) {
+        notice?.orderOut(nil)
+        notice = nil
+        guard let screen = w.window?.screen ?? NSScreen.main else { return }
+        let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         let size = label.fittingSize
         let frame = NSRect(x: screen.frame.midX - (size.width + 32) / 2, y: screen.frame.maxY - size.height - 64,
@@ -1000,6 +1007,22 @@ import WebKit
 
     func url(of origin: WKSecurityOrigin) -> URL? {
         URL(string: "\(origin.protocol)://\(origin.host)" + (origin.port == 0 ? "" : ":\(origin.port)"))
+    }
+
+    // MARK: Pointer
+
+    /// `requestPointerLock`, as in Vane's own tabs (Engine.swift).
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func pointerLockRequested(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard w.window?.isKeyWindow == true else { return completionHandler(false) }
+        completionHandler(true)
+        showNotice(WebAppRules.pointerNotice(shown[ObjectIdentifier(w)]), over: w)
+    }
+
+    @objc(_webViewDidLosePointerLock:)
+    func pointerLockLost(_ w: WKWebView) {
+        notice?.orderOut(nil)
+        notice = nil
     }
 
     // MARK: Location

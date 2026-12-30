@@ -1860,6 +1860,7 @@ package struct TitleReveal: Equatable, Sendable {
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
         FullscreenNotice.hide(over: old, immediately: true)
+        if Tab.pointerHolder === old { Tab.pointerHolder = nil }
         titleSettleTask?.cancel()
         titleSettleTask = nil
         CertificateTrust.navigationStarted(in: self)
@@ -2923,6 +2924,37 @@ package struct TitleReveal: Equatable, Sendable {
                                           profileID: profileID, privateTabID: isPrivate ? id : nil)
         completionHandler(SitePermissions.queried(name, scope: scope, tabID: id,
                                                   visible: w.window?.isVisible == true && !w.isOutOfSight))
+    }
+
+    /// The page that has the pointer (`requestPointerLock`), as 3D games and design tools do.
+    private(set) static weak var pointerHolder: WKWebView?
+
+    /// Unanswered, WebKit refuses every request. As in Chrome there is no question: WebKit has
+    /// already asked for a click and the keyboard focus, and it lets go by itself on Escape and
+    /// whenever the page loses its focus, its window or its document. No public API yet.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func pointerLockRequested(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard existingWeb === w, !tornDown, w.window?.isKeyWindow == true, !w.isOutOfSight else { return completionHandler(false) }
+        Tab.pointerHolder = w
+        completionHandler(true)
+        FullscreenNotice.show(pageURL: currentURL, over: w, pointer: true)
+    }
+
+    @objc(_webViewDidLosePointerLock:)
+    func pointerLockLost(_ w: WKWebView) {
+        guard Tab.pointerHolder === w else { return }
+        Tab.pointerHolder = nil
+        FullscreenNotice.hide(over: w)
+    }
+
+    /// Escape gives the pointer back, and WebKit does that when the page gets the key. So it goes
+    /// there past everything else Escape does here: a page that never stops loading, or one in
+    /// a Peek, would otherwise keep the pointer.
+    package static func escapeFreesPointer(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53, let web = pointerHolder, let window = web.window,
+              window === event.window else { return false }
+        web.keyDown(with: event)
+        return true
     }
 
     #if compiler(>=6.4)

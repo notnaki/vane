@@ -244,6 +244,8 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.fullscreenNotice(u("https://Example.com/watch?v=1")),
                        "Full screen · Browsing example.com · Press Esc to exit")
         XCTAssertEqual(WebAppRules.fullscreenNotice(nil), "Full screen · Press Esc to exit")
+        XCTAssertEqual(WebAppRules.pointerNotice(u("https://Example.com/game?v=1")), "example.com hid your pointer · Press Esc to show it")
+        XCTAssertEqual(WebAppRules.pointerNotice(nil), "This page hid your pointer · Press Esc to show it")
     }
 
     func testDialogsNameTheAskingSiteAndKeepTheirTextShort() {

@@ -171,6 +171,7 @@ if args.first == "import" {
         if FirstLaunch.isPresenting { return $0 }
         // A page in full screen that locked this key has it ahead of all of them.
         if let locked = DevicesHooks.lockedKey($0) { return locked }
+        if Tab.escapeFreesPointer($0) { return nil }
         if AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
             || ExtensionManagement.handleKey($0)
             || Keybindings.handle($0) || ExtensionCommands.handle($0) { return nil }
