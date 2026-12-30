@@ -1565,11 +1565,21 @@ private final class NativeBatchMouseObservation {
             mask.name = Self.maskName
             mask.backgroundColor = NSColor.black.cgColor
             mask.anchorPoint = .zero
+            let floor = CALayer()
+            floor.backgroundColor = mask.backgroundColor
+            floor.frame.size.height = old
+            mask.addSublayer(floor)
             layer.mask = mask
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = CGRect(x: 0, y: 0, width: max(bounds.width, 1), height: sectionHeight)
+        // A closing spring runs past its rest. The extent alone then cut the bottom off the
+        // last row's highlight, so what shows both before and after is never clipped.
+        // It only shrinks: a change that interrupts another starts from less than `old` drawn.
+        if let floor = mask.sublayers?.first {
+            floor.frame = CGRect(x: 0, y: 0, width: mask.frame.width, height: min(floor.frame.height, old, sectionHeight))
+        }
         CATransaction.commit()
         mask.add(motion.animation(keyPath: "bounds.size.height", from: old - sectionHeight),
                  forKey: "vane.sidebarFlip.\(id)")

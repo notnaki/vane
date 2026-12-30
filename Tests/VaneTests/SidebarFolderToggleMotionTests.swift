@@ -12,7 +12,7 @@ import XCTest
         let model: Model
         var body: some View {
             SpaceSectionsLayout {} rows: {
-                NativeCachedSidebarBatchSectionRows(rows: model.rows, modelIDs: ["A", "B", "C", "D", SidebarFolderToggleMotionTests.folderID.uuidString]) { row, _, _ in
+                NativeCachedSidebarBatchSectionRows(rows: model.rows, modelIDs: ["A", "B", "C", "D", "E", SidebarFolderToggleMotionTests.folderID.uuidString]) { row, _, _ in
                     Text(row.id).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -105,6 +105,34 @@ import XCTest
         Motion.list { model.rows = rows(collapsed: false, tabs: []) }
         run(1.5)
         XCTAssertEqual(top("C"), Self.pitch, accuracy: 0.5)
+    }
+
+    /// The closing spring runs past its rest, and the section's clip with it: that must not
+    /// shave the bottom off the last row's highlight.
+    func testAClosingFoldersClipAlwaysCoversTheRowsThatStay() throws {
+        start()
+        Motion.list { model.rows = rows(collapsed: true) }
+        run(0.05)
+        XCTAssertEqual(try unclippedHeight(), 4 * Self.pitch - Look.rowGap, accuracy: 0.5)
+    }
+
+    /// Rows still arriving when another change lands are not all shown at once.
+    func testAChangeMidUnfoldDoesNotUncoverTheRowsStillArriving() throws {
+        start()
+        Motion.list { model.rows = rows(collapsed: true) }
+        run(1.5)
+        Motion.list { model.rows = rows(collapsed: false) }
+        run(0.05)
+        Motion.list { model.rows = rows(collapsed: false, tabs: ["A", "B", "D", "E"]) }
+        run(0.03)
+        XCTAssertEqual(try unclippedHeight(), 4 * Self.pitch - Look.rowGap, accuracy: 0.5)
+    }
+
+    /// The part of the section its moving clip can never cut.
+    private func unclippedHeight() throws -> CGFloat {
+        let section = try XCTUnwrap(anchor("D").flatMap(section)), mask = try XCTUnwrap(section.layer?.mask)
+        let still = (mask.sublayers ?? []).filter { $0.backgroundColor != nil && ($0.animationKeys() ?? []).isEmpty }
+        return still.map(\.frame.maxY).max() ?? 0
     }
 
     override func setUp() async throws {
