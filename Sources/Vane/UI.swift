@@ -781,9 +781,11 @@ private struct BrowserWindowContent: View {
             if store.libraryOpen { peekTask?.cancel(); peeking = false }
         }
         .librarySwipe(store)
-        .onAppear {
-            store.applySpaceAppearance()
-            // A peek carried over from another profile's window content has no poll yet.
+        .onAppear { store.applySpaceAppearance() }
+        // A peek carried over from another profile's window content has no poll yet. Keyed on
+        // the handover, not on appearing: a profile the window has been in before stays
+        // mounted, so it never appears again and its sidebar was left stuck open.
+        .onChange(of: store.sidebarPresentationRevision, initial: true) {
             if peeking && !store.sidebarShown { endPeek() }
         }
         .environmentObject(store.spaceGesture)

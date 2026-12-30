@@ -113,4 +113,52 @@ import XCTest
         XCTAssertTrue(release.ends(.outsideWindow, at: start + .milliseconds(1_000)))
         XCTAssertTrue(release.ends(.past, at: start), "past it on the page, it leaves at once")
     }
+
+    /// Swiping back to a profile the window has already shown carries the peek to a view that
+    /// is still mounted. It has to start watching the pointer again, or the sidebar stays out.
+    func testPeekCarriedBackToAVisitedProfileStillCloses() async throws {
+        TestEnvironment.prepare()
+        let first = TabStore(profileID: UUID(), session: []), second = TabStore(profileID: UUID(), session: [])
+        // Never ordered in, and far from any pointer.
+        let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 900, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        for store in [first, second] { store.sidebarShown = false }
+        first.window = window
+        let shown = ShownStore(first)
+        let host = BrowserWindowHost(shown: shown)
+        window.contentView = host
+        defer {
+            for store in [first, second] { store.window = nil }
+            TabStore.all.removeAll { $0 === first || $0 === second }
+            window.contentView = nil
+            window.close()
+        }
+        func settle(_ time: Duration) async throws {
+            let end = ContinuousClock.now + time
+            while ContinuousClock.now < end {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        /// What `Windows.hop` does to the peek.
+        func hop(_ from: TabStore, to: TabStore) {
+            to.sidebarPeeking = true
+            to.sidebarPresentationRevision &+= 1
+            from.sidebarPeeking = false
+            from.window = nil
+            from.profileVisible = false
+            to.window = window
+            to.profileVisible = true
+            shown.store = to
+        }
+        try await settle(.milliseconds(300))
+        for (from, to, visit) in [(first, second, "first visit"), (second, first, "back"), (first, second, "again")] {
+            hop(from, to: to)
+            XCTAssertTrue(to.sidebarPeeking, visit)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while to.sidebarPeeking, ContinuousClock.now < deadline { try await settle(.milliseconds(50)) }
+            XCTAssertFalse(to.sidebarPeeking, "\(visit): the sidebar stayed out")
+        }
+    }
 }
