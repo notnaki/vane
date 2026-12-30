@@ -774,16 +774,20 @@ private struct BrowserWindowContent: View {
         .animation(reduceMotion || batterySaver.isActive ? nil
                    : Look.floatingSidebarAnimation, value: peeking)
         .animation(reduceMotion || batterySaver.isActive ? nil : Look.appear, value: store.libraryOpen)
-        .onChange(of: store.sidebarShown) { peekTask?.cancel() }
+        // Only as it docks: a profile parked docked can come back hidden with a peek carried
+        // over, and this must not cancel the poll that peek has just started.
+        .onChange(of: store.sidebarShown) { if store.sidebarShown { peekTask?.cancel() } }
         // Opening the Library ends any peek in flight, for the same reason: the lights
         // belong to the rail's row now, not to a panel sliding in behind it.
         .onChange(of: store.libraryOpen) {
             if store.libraryOpen { peekTask?.cancel(); peeking = false }
         }
         .librarySwipe(store)
-        .onAppear {
-            store.applySpaceAppearance()
-            // A peek carried over from another profile's window content has no poll yet.
+        .onAppear { store.applySpaceAppearance() }
+        // A peek carried over from another profile's window content has no poll yet. Keyed on
+        // the handover, not on appearing: a profile the window has been in before stays
+        // mounted, so it never appears again and its sidebar was left stuck open.
+        .onChange(of: store.sidebarPresentationRevision, initial: true) {
             if peeking && !store.sidebarShown { endPeek() }
         }
         .environmentObject(store.spaceGesture)
