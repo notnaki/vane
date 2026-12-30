@@ -880,12 +880,17 @@ package struct SpacePreviewList: View, Equatable {
             return (tab.id, pr)
         }, uniquingKeysWith: { first, _ in first })
         // The rows the live sidebar will keep under its closed folders on arrival. A saved
-        // Space has only the tab it lands on: its others come back asleep.
+        // Space has only the tab it lands on, with its split: the others come back asleep.
         var open: Set<String> = []
         if let tabs {
             open = TabStore.openPins(tabs, current: selectedID, splits: splits)
         } else if let landing, diskTabs[landing].kind == .pinned {
             open = [String(diskTabs[landing].index)]
+            func page(_ url: URL) -> String { (capturedSaved[url.absoluteString]?.page ?? url).absoluteString }
+            let landed = page(diskTabs[landing].url)
+            if let split = TabStore.savedSplits(in: space.id, profileID: space.profileID).first(where: { $0.urls.contains(landed) }) {
+                for tab in diskTabs where tab.kind == .pinned && split.urls.contains(page(tab.url)) { open.insert(String(tab.index)) }
+            }
         }
         let pinned = Self.section(space: space, kind: .pinned, tabs: self.liveTabs,
                                   liveShape: state?.pins, splits: splits, live: live, unlocked: unlocked, open: open)

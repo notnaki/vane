@@ -982,7 +982,10 @@ extension TabStore {
         // there is no row here to move and it is placed by where the drop was instead.
         if let from = holder(of: id), from != shape,
            let spot = self[keyPath: shape].spot(next: to, after: after) {
-            move(folder: id, from: from, to: shape, at: spot)
+            if move(folder: id, from: from, to: shape, at: spot) {
+                Motion.list { self[keyPath: shape].unfold(around: id.uuidString) }
+                savePins()
+            }
             return
         }
         Motion.list {

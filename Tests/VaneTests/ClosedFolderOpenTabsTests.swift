@@ -87,6 +87,26 @@ import XCTest
         XCTAssertEqual(store.pins.visible(unlocked: [], open: store.openPins).compactMap(\.entry.tab), [tabs[3].id.uuidString])
     }
 
+    func testUnloadingTheTickedCurrentTabLeavesNoHiddenSelection() {
+        store.current = tabs[1].id
+        store.toggleSelection(tabs[1].id)
+        XCTAssertEqual(store.selection.ids, [tabs[1].id])
+        store.close(tabs[1].id)
+        XCTAssertEqual(shown(), [3])
+        XCTAssertTrue(store.selection.isEmpty, "⌘W would act on a row nobody can see")
+    }
+
+    func testATodayFolderDroppedBesideAShownRowOpensTheFolder() {
+        tabs[0].resume()
+        let trip = Folder(name: "Trip")
+        let tab = store.newBlankTab(focus: false)
+        store.syncShapes()
+        store.todayShape = Pins(entries: [.init(row: .folder(trip)), .init(row: .tab(tab.id.uuidString), parent: trip.id)])
+        store.move(folder: trip.id, next: tabs[0].id.uuidString, after: true)
+        XCTAssertEqual(store.pins.folder(holding: trip.id.uuidString)?.id, folder.id)
+        XCTAssertEqual(store.pins.folder(folder.id)?.collapsed, false)
+    }
+
     func testOneLoadedPaneShowsItsSplit() throws {
         tabs[1].resume()
         let split = try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[1].id]))
