@@ -852,8 +852,19 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         // unreachable there. Ceiling: doing better needs a JS keydown listener reporting
         // defaultPrevented back over a message handler, i.e. an async round-trip per key.
         if keepsKeyForResponder(b, in: event.window ?? NSApp.keyWindow) { return false }
+        // Not for a chord only `recorded` knows: the menu would never match it.
+        if b == chord, offersToPage(cmd, in: event.window ?? NSApp.keyWindow) { return false }
         action()
         return true
+    }
+
+    /// ⌘F, ⌘G and ⇧⌘G go to the page first, as in Chrome: Google Docs draws its text on a canvas
+    /// and a long list keeps only what is on screen, so only their own find can see it all. A key
+    /// the page leaves alone comes back from WebKit, which then lets the main menu have it, and
+    /// the Find items there open Vane's. "Prefer Vane" in Settings, once chosen, skips the page.
+    static func offersToPage(_ command: Command, in window: NSWindow?) -> Bool {
+        [.find, .findNext, .findPrevious].contains(command)
+            && state.priorities[command.rawValue] == nil && webContentHasFocus(in: window)
     }
 
     /// The alias chords, tried only after the real bindings — a user who rebinds something
