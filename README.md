@@ -37,10 +37,14 @@
 <br>
 
 <p align="center">
-  <img src="https://vane.so/media/vane-varied-spaces-v1-1536.webp" alt="Vane showing NASA Mars with sidebar tabs and Spaces" width="900">
+  <a href="https://vane.so/"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://vane.so/media/vane-session-poster.webp?v=4">
+    <source type="image/avif" srcset="https://vane.so/media/vane-session-readme.avif">
+    <img src="https://vane.so/media/vane-session-poster.webp?v=4" alt="Vane in use: opening a page from the command bar, switching Spaces, dragging a tab into Split View, peeking at a link, and reading an article in Little Vane" width="900">
+  </picture></a>
 </p>
 
-<p align="center"><sub>Spaces, favourites, and the web in one native window. <a href="https://github.com/notnaki/vane/blob/website/media/README.md">About this screenshot</a>.</sub></p>
+<p align="center"><sub>The command bar, Spaces, Split View, Peek, and Little Vane in 29 seconds. <a href="https://github.com/notnaki/vane/blob/website/media/README.md">About this video</a>.</sub></p>
 
 Vane is a browser built with Swift, SwiftUI, AppKit, and Apple's WebKit. It keeps
 your tabs in a sidebar, sorts them into Spaces, and adds tools for reading,
