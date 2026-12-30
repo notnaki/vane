@@ -19,4 +19,33 @@ import XCTest
         XCTAssertFalse(NativeSidebarLiveScroll.scrolls(row))
         window.contentView = nil
     }
+
+    /// AppKit asks every row where the window may be dragged from: once a scroll, not once a frame.
+    func testScrollingListLeavesTheWindowsDragAreaForItsEnd() async throws {
+        let reset = NSSelectorFromString("_resetDragMarginsIfNeeded")
+        try XCTSkipUnless(NSWindow.instancesRespond(to: reset)
+            && NSWindow.instancesRespond(to: NSSelectorFromString("_needsToResetDragMargins"))
+            && NSWindow.instancesRespond(to: NSSelectorFromString("_setNeedsToResetDragMargins:")),
+            "AppKit no longer works this way")
+        let window = VaneWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                                styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        window.contentView = scroll
+        NativeSidebarLiveScroll.install()
+        func pending() -> Bool? { window.value(forKey: "_needsToResetDragMargins") as? Bool }
+        func frame() {
+            window.setValue(true, forKey: "needsToResetDragMargins")
+            window.perform(reset)
+        }
+        frame()
+        XCTAssertEqual(pending(), false)
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        frame()
+        XCTAssertEqual(pending(), true)
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(pending(), false, "The scroll's end settles it")
+        window.contentView = nil
+    }
 }

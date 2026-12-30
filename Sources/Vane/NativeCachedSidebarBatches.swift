@@ -564,6 +564,14 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         guard !scrolling.isEmpty, let scroll = view.enclosingScrollView, scroll.window != nil else { return false }
         return scrolling.contains { $0.scroll === scroll }
     }
+    /// Windows whose drag area waits for a scroll to end.
+    private static let heldDragMargins = NSHashTable<VaneWindow>.weakObjects()
+    /// True when `window`'s drag area waits for the list scrolling in it. Asked every frame.
+    static func holdDragMargins(of window: VaneWindow) -> Bool {
+        guard !scrolling.isEmpty, scrolling.contains(where: { $0.scroll?.window === window }) else { return false }
+        heldDragMargins.add(window)
+        return true
+    }
     /// Hover hit tests while the list moves under the pointer; never a click or drag.
     static func skipsHitTest(_ view: NSView) -> Bool {
         // A held button is a click or a drag, whose drop target must stay.
@@ -591,6 +599,12 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         let views = held.compactMap(\.view)
         held.removeAll()
         views.forEach { $0.needsLayout = true }
+        guard heldDragMargins.count > 0 else { return }
+        let windows = heldDragMargins.allObjects
+        heldDragMargins.removeAllObjects()
+        // After this turn: a scroll view may be leaving its window right now. A window still
+        // scrolling another list is held again.
+        DispatchQueue.main.async { windows.forEach { $0.resetDragMarginsIfNeeded() } }
     }
 }
 

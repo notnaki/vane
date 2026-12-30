@@ -56,6 +56,22 @@ package final class VaneWindow: NSWindow {
         return max(0, Double(Int64(end.uptimeNanoseconds) - Int64(DispatchTime.now().uptimeNanoseconds)) / 1e9)
     }
 
+    /// AppKit works out again where the window may be dragged from on each frame that any view
+    /// moves, asking every view in the window: over half the main thread of a sidebar scroll,
+    /// and more with each tab. The list lies below the title bar and Vane drags the window by
+    /// the sidebar itself (`sendEvent`), so its scroll changes nothing there. AppKit's own
+    /// "needs reset" stays set meanwhile, and the scroll's end settles it once. Should AppKit
+    /// drop this private method, nothing calls the override and scrolling costs what it did.
+    @objc(_resetDragMarginsIfNeeded) func resetDragMarginsIfNeeded() {
+        if NativeSidebarLiveScroll.holdDragMargins(of: self) { return }
+        Self.appKitResetDragMargins?(self, Self.resetDragMarginsSelector)
+    }
+    private static let resetDragMarginsSelector = NSSelectorFromString("_resetDragMarginsIfNeeded")
+    private static let appKitResetDragMargins: (@convention(c) (NSWindow, Selector) -> Void)? = {
+        guard let method = class_getInstanceMethod(NSWindow.self, resetDragMarginsSelector) else { return nil }
+        return unsafeBitCast(method_getImplementation(method), to: (@convention(c) (NSWindow, Selector) -> Void).self)
+    }()
+
     /// Every visible browser window: a list or Space animation names no window.
     static func deferKeyViewLoops(through duration: TimeInterval) {
         // Nil in model-only tests that never create the application.
