@@ -28,12 +28,11 @@ extension SiteControl {
         case .zoom: Zoom.reset(tab)
         case .blocker:
             guard Blocker.enabled(for: tab.profileID) else { return }
-            if tab.adsAllowedOnceHost != nil {
-                tab.adsAllowedOnceHost = nil
-                tab.reload()
-                return
-            }
             let excepted = Blocker.siteExceptions(for: tab.profileID).contains(host.lowercased())
+            let once = tab.adsAllowedOnceHost != nil
+            tab.adsAllowedOnceHost = nil
+            // Another tab may have allowed the site for good meanwhile: then that goes too.
+            if once, !excepted { tab.reload(); return }
             Blocker.setSiteException(host, allowed: !excepted, profileID: tab.profileID, recompile: false)
             // The rules can take seconds to build. A page opened meanwhile is left alone.
             let document = tab.readingDocumentGeneration

@@ -159,11 +159,14 @@ linked files, so a restored linked list needs **Relink…**.
 
 | Option | Ads are allowed |
 | --- | --- |
-| **Allow Once** | In this tab, until it leaves the site or closes. Nothing is saved |
+| **Allow Once** | In this tab, until it closes or goes to another host. Nothing is saved |
 | **Always Allow** | On that exact host (`www.example.com` and `example.com` are separate), in this profile |
 
-The page reloads either way. Click **Block Ads** again to turn blocking back on. **Site Controls → ⋯ → Filter Lists and Diagnostics…** shows update status,
-unsupported rules and your exceptions. Choices made in private windows aren't saved.
+The page reloads either way. Going back to an earlier page can show it as it was before the
+change, until you reload. Click **Block Ads** again to turn blocking back on.
+
+**Site Controls → ⋯ → Filter Lists and Diagnostics…** shows update status, unsupported
+rules and your exceptions. Choices made in private windows aren't saved.
 
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
 party options, domain restrictions, CSS element hiding and its `#@#` exceptions, `$match-case`,

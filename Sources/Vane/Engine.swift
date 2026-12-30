@@ -1679,6 +1679,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard let id = EaselAddress.boardID(url) else { return false }
         guard !isPrivate else { return true }
         release()
+        adsAllowedOnceHost = nil
         leaveVanePage()
         let repository = EaselStore.shared(profileID: profileID, directory: Store.directory)
         let session = EaselSession(repository)
@@ -1719,6 +1720,7 @@ package struct TitleReveal: Equatable, Sendable {
             return true
         }
         release()
+        adsAllowedOnceHost = nil
         leaveEasel()
         let session = VanePageSession(page, profileID: shown ?? profileID)
         vanePage = session
@@ -5720,6 +5722,8 @@ package struct Stash {
         // pressed right after clicking a parked pinned row read that as "nothing left to
         // unload" and took the pin off in one click.
         let asPaneClose = TabRowGlyph.isPane(inSplit: split(containing: id) != nil, forced: asPane)
+        // A pinned tab outlives its close, but ads allowed once do not.
+        if !asPaneClose, !shownInAnotherWindow(id) { tab.adsAllowedOnceHost = nil }
         switch TabRowGlyph.decide(kind: tab.kind, suspended: tab.suspended,
                                   pane: asPaneClose, atHome: tab.atHome) {
         case .close:

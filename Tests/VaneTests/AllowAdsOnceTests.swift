@@ -59,7 +59,7 @@ import XCTest
         shows = try await adShows()
         XCTAssertEqual(shows, true)
 
-        // Another host does, for good: its first page is blocked, and so is the way back.
+        // Another host does: its first page is blocked, and so is the site when loaded again.
         try await visit("/two", host: "localhost")
         shows = try await adShows()
         XCTAssertEqual(shows, false)
@@ -77,8 +77,29 @@ import XCTest
         XCTAssertEqual(shows, false)
         XCTAssertTrue(Blocker.siteExceptions(for: tab.profileID).isEmpty)
 
+        // Nor does it outlast a Vane page in the same tab.
+        tab.adsAllowedOnceHost = "127.0.0.1"
+        tab.routeVanePage(.settings(.privacy))
+        XCTAssertNil(tab.adsAllowedOnceHost)
+
         let profile = tab.profileID
         tab.tearDown()
         try await NativeFixtureProfileCleanup.release([profile])
+    }
+
+    /// × on a pinned tab keeps the tab, so it has to end this itself.
+    func testClosingAPinnedTabEndsIt() {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let store = TabStore(profileID: UUID(), session: [])
+        store.sharingReady = false
+        let tab = Tab(profileID: store.profileID)
+        tab.kind = .pinned
+        tab.routeVanePage(.settings(.privacy))   // a page without a web view
+        store.tabs = [tab]
+        defer { TabStore.all.removeAll { $0 === store } }
+        tab.adsAllowedOnceHost = "news.example"
+        store.close(tab.id)
+        XCTAssertNil(tab.adsAllowedOnceHost)
     }
 }
