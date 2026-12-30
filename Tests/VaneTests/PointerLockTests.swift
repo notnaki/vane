@@ -69,6 +69,36 @@ import XCTest
         XCTAssertNil(Tab.pointerHolder, "A closed page must not keep Escape")
     }
 
+    func testTheNoticeIsAToastThatGoesWhenThePointerIsBack() throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let store = TabStore(isPrivate: true), tab = Tab(isPrivate: true)
+        let window = Window(contentRect: NSRect(x: -20_000, y: -20_000, width: 400, height: 300),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tab.web
+        store.window = window
+        if !TabStore.all.contains(where: { $0 === store }) { TabStore.all.append(store) }
+        defer {
+            tab.tearDown(); store.window = nil; store.dropStashes(); TabStore.all.removeAll { $0 === store }
+            window.contentView = nil; window.close()
+        }
+        let page = URL(string: "https://user:secret@example.com/game")
+        FullscreenNotice.pointerTaken(pageURL: page, over: tab.web)
+        let toast = try XCTUnwrap(Toasts.shared.queue.latest)
+        XCTAssertEqual(toast.text, "Press Esc to show pointer")
+        XCTAssertEqual(toast.detail, "Hidden by example.com")
+        XCTAssertEqual(toast.owner, ObjectIdentifier(store))
+        FullscreenNotice.pointerFreed(over: tab.web)
+        XCTAssertNil(Toasts.shared.queue.latest)
+
+        FullscreenNotice.pointerTaken(pageURL: page, over: tab.web)
+        Toasts.show("Copied URL", in: store)
+        FullscreenNotice.pointerFreed(over: tab.web)
+        XCTAssertEqual(Toasts.shared.queue.latest?.text, "Copied URL", "Only its own toast goes")
+        if let left = Toasts.shared.queue.latest { Toasts.shared.dismiss(left) }
+    }
+
     func testTheNoticeNamesTheSiteAndTheWayOut() {
         let page = URL(string: "https://user:secret@example.com/game?token=secret")
         XCTAssertEqual(FullscreenNotice.text(pageURL: page, pointer: true, holdsEscape: false),

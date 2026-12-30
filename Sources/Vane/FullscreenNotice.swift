@@ -1,4 +1,5 @@
 import AppKit
+import VaneCore
 import WebKit
 
 /// Identify the top-level browsing context and the way out. WKWebView's public
@@ -9,6 +10,7 @@ import WebKit
     private static weak var owner: WKWebView?
     private static var text = ""
     private static var forPointer = false
+    private static var pointerToast: Toasts.Toast?
     private static var dismissal: DispatchWorkItem?
     private static var observations: [NSObjectProtocol] = []
 
@@ -21,12 +23,24 @@ import WebKit
 
     /// In full screen the notice that says so stays: a page can take and give back the pointer
     /// with no click, and must not be able to put that notice away.
+    ///
+    /// Otherwise it is a toast like any other. A site's pop-up window has none, so it gets the panel.
     static func pointerTaken(pageURL: URL?, over web: WKWebView) {
-        show(pageURL: pageURL, over: web, pointer: web.fullscreenState != .inFullscreen)
+        guard web.fullscreenState != .inFullscreen,
+              let store = TabStore.all.first(where: { $0.window != nil && $0.window === web.window }) else {
+            return show(pageURL: pageURL, over: web, pointer: web.fullscreenState != .inFullscreen)
+        }
+        let host = WebAppRules.hostLabel(pageURL)
+        Toasts.show("Press Esc to show pointer", icon: .symbol("cursorarrow"),
+                    detail: "Hidden by \(host.isEmpty ? "this page" : host)", in: store)
+        pointerToast = Toasts.shared.queue.showing.last
     }
 
     static func pointerFreed(over web: WKWebView) {
         if forPointer { hide(over: web) }
+        // By id: a newer toast in its place stays.
+        if let pointerToast { Toasts.shared.dismiss(pointerToast) }
+        pointerToast = nil
     }
 
     package static func show(pageURL: URL?, over web: WKWebView, pointer: Bool = false) {

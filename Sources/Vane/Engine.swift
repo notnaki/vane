@@ -1860,7 +1860,7 @@ package struct TitleReveal: Equatable, Sendable {
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
         FullscreenNotice.hide(over: old, immediately: true)
-        if Tab.pointerHolder === old { Tab.pointerWasFreed() }
+        if Tab.pointerHolder === old { Tab.pointerWasFreed(); FullscreenNotice.pointerFreed(over: old) }
         titleSettleTask?.cancel()
         titleSettleTask = nil
         CertificateTrust.navigationStarted(in: self)
