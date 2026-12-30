@@ -265,7 +265,7 @@ tabs and in Dock web apps, in full screen or not. Vane says which site hid your 
 
 | To get the pointer back | |
 | --- | --- |
-| Press **Esc** | Always works, also while the page is still loading. If the site also took Esc in full screen, hold it. |
+| Press **Esc** | Works while the page is still loading too. In full screen, Esc also leaves full screen; if the notice says to hold it, hold it, then press it once more if the pointer is still hidden. |
 | Switch to another tab, window or app, or open the command bar | The page lets go by itself. |
 
 ### MIDI devices

@@ -159,6 +159,7 @@ import WebKit
     }
 
     var notice: NSPanel?
+    weak var pointerNotice: NSPanel?
 
     /// Whose page is on screen and the way out, for a few seconds, as Vane's own tabs show
     /// (FullscreenNotice).
@@ -1016,12 +1017,16 @@ import WebKit
     func pointerLockRequested(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
         guard w.window?.isKeyWindow == true else { return completionHandler(false) }
         completionHandler(true)
+        // In full screen the notice that says so stays, whatever the page does with the pointer.
+        if w.fullscreenState == .inFullscreen { return noticeFullscreen(w) }
         showNotice(WebAppRules.pointerNotice(shown[ObjectIdentifier(w)]), over: w)
+        pointerNotice = notice
     }
 
     @objc(_webViewDidLosePointerLock:)
     func pointerLockLost(_ w: WKWebView) {
-        notice?.orderOut(nil)
+        guard let shown = pointerNotice, shown === notice else { return }
+        shown.orderOut(nil)
         notice = nil
     }
 

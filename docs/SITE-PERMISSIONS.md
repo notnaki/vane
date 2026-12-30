@@ -530,7 +530,8 @@ does, for a page on screen in the key window. WebKit itself asks for a click fir
 page let go by itself before) and for the keyboard focus, honors a frame's `allow-pointer-lock` sandbox flag,
 and lets go on Escape, on a sheet, and when the page loses its focus, window or document. While
 a page has the pointer, Escape goes to it before Vane's own uses of the key (stop loading, close
-a Peek). `PointerLockTests` never lets WebKit take the real pointer; that is tried by hand.
+a Peek), and a page that has not answered it within a second loses the keyboard focus and the
+pointer with it (tabs only). In full screen the full-screen notice stays. `PointerLockTests` never lets WebKit take the real pointer; that is tried by hand.
 
 ## MIDI devices
 

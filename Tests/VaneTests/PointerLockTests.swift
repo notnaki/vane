@@ -33,10 +33,10 @@ import XCTest
         window.makeFirstResponder(tab.web)
         defer { tab.tearDown(); window.contentView = nil; window.close() }
 
-        func escape(in target: NSWindow) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        func escape(in target: NSWindow, at time: TimeInterval = 1, held: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: time,
                                            windowNumber: target.windowNumber, context: nil, characters: "\u{1b}",
-                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: held, keyCode: 53))
         }
         XCTAssertFalse(Tab.escapeFreesPointer(try escape(in: window)), "Escape is Vane's until a page has the pointer")
 
@@ -53,7 +53,16 @@ import XCTest
 
         tab.perform(NSSelectorFromString("_webViewDidLosePointerLock:"), with: tab.web)
         XCTAssertNil(Tab.pointerHolder)
-        XCTAssertFalse(Tab.escapeFreesPointer(press))
+        XCTAssertTrue(Tab.escapeFreesPointer(press), "WebKit sends it again: it must not also close a Peek or stop the page")
+        XCTAssertTrue(Tab.escapeFreesPointer(try escape(in: window, at: 2, held: true)))
+        XCTAssertFalse(Tab.escapeFreesPointer(try escape(in: window, at: 3)), "The next press is Vane's again")
+
+        // A page that never answers Escape.
+        XCTAssertTrue(try ask(tab))
+        XCTAssertTrue(window.firstResponder === tab.web)
+        XCTAssertTrue(Tab.escapeFreesPointer(try escape(in: window, at: 4)))
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertFalse(window.firstResponder === tab.web, "Losing the focus is what makes WebKit let go")
 
         XCTAssertTrue(try ask(tab))
         tab.tearDown()
@@ -65,7 +74,7 @@ import XCTest
         XCTAssertEqual(FullscreenNotice.text(pageURL: page, pointer: true, holdsEscape: false),
                        "https://example.com hid your pointer · Press Esc to show it")
         XCTAssertEqual(FullscreenNotice.text(pageURL: nil, pointer: true, holdsEscape: true),
-                       "This page hid your pointer · Press and hold Esc to show it")
+                       "This page hid your pointer · Press Esc to show it")
         XCTAssertEqual(FullscreenNotice.text(pageURL: page, pointer: false, holdsEscape: false),
                        "Full screen · Browsing https://example.com · Press Esc to exit")
     }

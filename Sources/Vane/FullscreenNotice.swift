@@ -8,24 +8,34 @@ import WebKit
     private static var panel: NSPanel?
     private static weak var owner: WKWebView?
     private static var text = ""
+    private static var forPointer = false
     private static var dismissal: DispatchWorkItem?
     private static var observations: [NSObjectProtocol] = []
 
-    /// `pointer`: the page took the pointer (Pointer Lock), in full screen or not.
+    /// `pointer`: the page took the pointer (Pointer Lock) outside full screen.
     static func text(pageURL: URL?, pointer: Bool, holdsEscape: Bool) -> String {
-        let press = holdsEscape ? "Press and hold Esc" : "Press Esc"
-        if pointer { return "\(origin(pageURL) ?? "This page") hid your pointer · \(press) to show it" }
-        return "Full screen" + (origin(pageURL).map { " · Browsing \($0)" } ?? "") + " · \(press) to exit"
+        if pointer { return "\(origin(pageURL) ?? "This page") hid your pointer · Press Esc to show it" }
+        return "Full screen" + (origin(pageURL).map { " · Browsing \($0)" } ?? "")
+            + (holdsEscape ? " · Press and hold Esc to exit" : " · Press Esc to exit")
+    }
+
+    /// In full screen the notice that says so stays: a page can take and give back the pointer
+    /// with no click, and must not be able to put that notice away.
+    static func pointerTaken(pageURL: URL?, over web: WKWebView) {
+        show(pageURL: pageURL, over: web, pointer: web.fullscreenState != .inFullscreen)
+    }
+
+    static func pointerFreed(over web: WKWebView) {
+        if forPointer { hide(over: web) }
     }
 
     package static func show(pageURL: URL?, over web: WKWebView, pointer: Bool = false) {
         guard let window = web.window, let screen = window.screen else { return }
-        // A locked Escape is the page's only in full screen.
-        let holds = DevicesHooks.holdsEscape(web) && (!pointer || web.fullscreenState == .inFullscreen)
-        let notice = text(pageURL: pageURL, pointer: pointer, holdsEscape: holds)
+        let notice = text(pageURL: pageURL, pointer: pointer, holdsEscape: DevicesHooks.holdsEscape(web))
         if owner === web, text == notice { return }    // it is up
         hide(immediately: true)
         text = notice
+        forPointer = pointer
         let label = NSTextField(wrappingLabelWithString: notice)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .labelColor
