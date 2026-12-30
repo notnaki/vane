@@ -1641,10 +1641,11 @@ package struct TitleReveal: Equatable, Sendable {
         // Vane started this load (address bar, reload, history, an extension), not the page:
         // it is never a password submission's own navigation.
         followedSubmission = nil
-        guard !tornDown, !suspended, let url else { return }
-        httpsOnlyContinuation = nil
+        guard !tornDown, !suspended else { return }
         // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
-        if url.host != CaptivePortal.probe.host { portalChain = false }
+        if url?.host != CaptivePortal.probe.host { portalChain = false }
+        guard let url else { return }
+        httpsOnlyContinuation = nil
         if committedURL == nil {
             initialRequestedURL = url
             if !editing { address = url.absoluteString }
