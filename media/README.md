@@ -129,8 +129,8 @@ no app UI; product windows remain unmodified native app captures.
 ## Homepage session video — 30 December 2026
 
 `vane-session.mp4` is a 29-second, silent, looping recording of Vane
-0.3.2-nightly.20261228.1, H.264, 1600 × 1050 at 60 fps. There is no WebM: Safari on
-Macs without AV1 hardware (M1, M2) picks an AV1 file and then shows nothing.
+0.3.2-nightly.20261228.1, H.264, 1600 × 1050 at 60 fps. There is no AV1
+version: WebKit on an M1 Max picked it and then showed nothing.
 It opens a page from the command bar, switches Spaces, drags a tab into Split
 View, peeks at a link, and opens a link in Little Vane.
 
