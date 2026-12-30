@@ -5722,8 +5722,8 @@ package struct Stash {
         // pressed right after clicking a parked pinned row read that as "nothing left to
         // unload" and took the pin off in one click.
         let asPaneClose = TabRowGlyph.isPane(inSplit: split(containing: id) != nil, forced: asPane)
-        // A pinned tab outlives its close, but ads allowed once do not.
-        if !asPaneClose, !shownInAnotherWindow(id) { tab.adsAllowedOnceHost = nil }
+        // A pinned tab outlives its close, but ads allowed once do not. Moving Space is no close.
+        if handing == nil, !asPaneClose, !shownInAnotherWindow(id) { tab.adsAllowedOnceHost = nil }
         switch TabRowGlyph.decide(kind: tab.kind, suspended: tab.suspended,
                                   pane: asPaneClose, atHome: tab.atHome) {
         case .close:
