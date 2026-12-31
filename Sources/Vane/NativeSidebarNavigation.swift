@@ -182,6 +182,15 @@ import SwiftUI
         }
     }
 
+    /// Whether `point`, in `window`'s coordinates, is on a row or tile that Tab can reach.
+    static func hasControl(at point: NSPoint, in window: NSWindow) -> Bool {
+        let anchors = navigations.lazy.compactMap(\.value).flatMap { $0.controls.values.lazy.map(\.anchor) }
+        return (outerControls.values.map(\.anchor) + anchors).contains { anchor in
+            guard let anchor, anchor.window === window, !anchor.isHiddenOrHasHiddenAncestor else { return false }
+            return anchor.convert(anchor.visibleRect, to: nil).contains(point)
+        }
+    }
+
     func configure(rows: [String], container: NSView,
                    prepareRow: ((String?) -> Void)? = nil,
                    nativeRows: @escaping () -> [(String, NSView)]) {

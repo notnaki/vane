@@ -735,7 +735,24 @@ package final class VaneWindow: NSWindow {
     package override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         guard MainActor.assumeIsolated({ LibrarySidebarCover.admits(responder, in: self) }) else { return false }
         if let view = responder as? NSView, MainActor.assumeIsolated({ SearchCover.covers(view) }) { return false }
+        // Rows and tiles take focus for Tab. SwiftUI also gives it to one that is clicked, and
+        // the arrow keys then walked the sidebar instead of scrolling the page. A click leaves
+        // the keyboard with the page; anything else that had it (a rename, a row) lets it go.
+        if let mousePress, responder != nil, !(responder is NSText), !(responder is NSControl),
+           MainActor.assumeIsolated({
+               !Self.isInPage(responder) && NativeSidebarNavigation.hasControl(at: mousePress, in: self)
+           }) {
+            if !MainActor.assumeIsolated({ Self.isInPage(firstResponder) }) { super.makeFirstResponder(nil) }
+            return false
+        }
         return super.makeFirstResponder(responder)
+    }
+
+    /// Where the mouse-down being delivered landed; nil at any other time.
+    private var mousePress: NSPoint?
+
+    private static func isInPage(_ responder: NSResponder?) -> Bool {
+        sequence(first: responder as? NSView, next: { $0?.superview }).contains { $0 is WKWebView }
     }
 
     /// WebKit offers unhandled DOM keys back to AppKit asynchronously. A page can
@@ -743,11 +760,7 @@ package final class VaneWindow: NSWindow {
     /// reaching the window is not evidence that the user's shortcut was invalid.
     /// This is only the fallback: the page and Vane's shortcut monitor run first.
     package override func keyDown(with event: NSEvent) {
-        var view = firstResponder as? NSView
-        while let current = view {
-            if current is WKWebView { return }
-            view = current.superview
-        }
+        if MainActor.assumeIsolated({ Self.isInPage(firstResponder) }) { return }
         super.keyDown(with: event)
     }
 
@@ -761,6 +774,8 @@ package final class VaneWindow: NSWindow {
     /// deliberately does not use `isMovableByWindowBackground`, which cannot tell the
     /// difference and moved the window from a drag on a tab row.
     package override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { mousePress = event.locationInWindow }
+        defer { mousePress = nil }
         if event.type == .leftMouseUp { MainActor.assumeIsolated { PictureInPicture.browserMouseUp = event.timestamp } }
         MainActor.assumeIsolated { AutoDownloads.note(event); TrackpadHaptics.note(event) }
         // Setup and the quit scrim own their input. In particular,
