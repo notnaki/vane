@@ -89,8 +89,32 @@ EXCEPTIONS = {
 ENFORCEMENT = re.compile(r"(scripts/(check-rules|check-modules|test-check-rules|agent-guard)\.py|\.githooks/.*|\.claude/.*)")
 GUIDES = re.compile(r"(README|docs/[A-Z][A-Z_-]*)\.md")
 ATTRIBUTES = r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
-DECLARATION = r"(?:\w+(?:\(set\))?\s+)*(?:class|struct|enum|actor|protocol|extension|func|var|let|init|typealias|subscript)\b"
+MODIFIERS = r"^[ \t]*(?:@?\w+(?:\([^)\n]*\))?[ \t]+)*?"  # attributes too, in any order
+DECLARATION = r"(?:\w+(?:\(\w+\))?[ \t]+)*(?:class|struct|enum|actor|protocol|extension|func|var|let|init|typealias|subscript)\b"
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def code_only(text):
+    """Swift with comments and string contents blanked, so every offset stays the same."""
+    return re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/',
+                  lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+
+
+def enclosing(code, position):
+    """The start and header of each block around `position`, innermost first, out to its function."""
+    depth = 0
+    for i in range(position - 1, -1, -1):
+        if code[i] == "}":
+            depth += 1
+        elif code[i] == "{" and depth:
+            depth -= 1
+        elif code[i] == "{":
+            start = max(code.rfind(c, 0, i) for c in "{};") + 1
+            header = code[start:i]
+            last = re.split(r"\n(?=[ \t]*(?:\w|@))", header)[-1]  # the statement the block belongs to
+            yield start, last
+            if re.search(r"\b(?:func|init|var|deinit|subscript)\b", last):
+                return
 
 
 def git(*args, **options):
@@ -114,9 +138,13 @@ class Check:
         self.docs = {p: self.read(p) for p in sorted(self.paths)
                      if p.endswith(".md") and not p.startswith(("docs/superpowers/", ".github/"))}
         self.literals = {m for text in self.swift.values() for m in LITERAL.findall(text)}
+        self.literals |= {m for p in self.paths if p.startswith("iOS/") and p.endswith(".swift") for m in LITERAL.findall(self.read(p))}
         self.source = "\n".join(self.swift.values())
         self.changed = [p for p in git("diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0") if p]
         self.added, self.removed = self.diff(base, head)
+        if not whole_change and subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True).returncode == 0:
+            # Concluding a merge stages the other branch's changes, which are not this one's.
+            self.changed, self.added, self.removed = [], [], []
 
     def read(self, path):
         return (self.root / path).read_text(errors="replace")
@@ -179,9 +207,9 @@ class Check:
 
     def access(self):
         closed = {p: t for p, t in self.swift.items() if not p.startswith(("Sources/VaneCore/", "Sources/VaneApp/"))}
-        for path, line, m in self.matches(ATTRIBUTES + r"(public|open)\s+" + DECLARATION, closed):
+        for path, line, m in self.matches(MODIFIERS + r"(public|open)[ \t]+" + DECLARATION, closed):
             self.fail("access-package", path, line, f"`{m[1]}` outside VaneCore.")
-        for path, line, m in self.matches(ATTRIBUTES + r"(?:\w+\s+)*package\s+(?:\w+\s+)*class\s+(?!func\b|var\b)(\w+)", closed):
+        for path, line, m in self.matches(MODIFIERS + r"package[ \t]+(?:\w+[ \t]+)*?class[ \t]+(?!func\b|var\b)(\w+)", closed):
             if not re.search(r"\bfinal\b", m[0]) and not re.search(rf"\bclass\s+\w+\s*(?:<[^>]*>)?\s*:\s*(?:\w+\.)?{m[1]}\b", self.source):
                 self.fail("package-final", path, line, f"`package class {m[1]}` has no subclass and is not final.")
 
@@ -195,7 +223,8 @@ class Check:
                 self.fail("feature-install", path, line, f"{owner[-1]}.install() is never called.")
         for path, line, text in self.added:
             if (path.startswith("Sources/Vane/") and not path.endswith("Hooks.swift")
-                    and re.match(ATTRIBUTES + r"package\s+static\s+var\s+\w+\s*:\s*\(*(?:@\w+\s+)*\(.*->", text)):
+                    and re.match(MODIFIERS + r"var\s+\w+\s*:\s*\(*(?:@\w+\s+)*\(.*->", text)
+                    and {"package", "static"} <= set(text.split("var")[0].split())):
                 self.fail("hook-location", path, line, "A hook closure outside a …Hooks.swift file.")
 
     def interface(self):
@@ -205,9 +234,28 @@ class Check:
         for path, line, text in self.added:
             if not path.startswith("Sources/") or not path.endswith(".swift") or path == "Sources/Vane/Motion.swift":
                 continue
-            call = re.search(r"\bwithAnimation\b(.*)", text.split("//")[0])
-            if call and not re.search(r"(?i)reduce|motion", call[1]):
-                self.fail("motion", path, line, "withAnimation without a Reduce Motion check.")
+            for code, position in self.calls(path, line, text, r"\bwithAnimation\b"):
+                blocks = list(enclosing(code, position))
+                start = blocks[-1][0] if blocks else position
+                end = position + len("withAnimation")
+                if code[end:end + 1] == "(":
+                    depth = 0
+                    for end in range(end, len(code)):
+                        depth += {"(": 1, ")": -1}.get(code[end], 0)
+                        if not depth:
+                            break
+                # The check may come earlier in the function: a guard, or the animation's own `let`.
+                if not re.search(r"Motion\.|\b\w*[rR]educed?(?:Motion)?\b(?!\s*[({])|\bmotion\(", code[start:end]):
+                    self.fail("motion", path, line, "withAnimation without a Reduce Motion check.")
+
+    def calls(self, path, line, text, rx):
+        """Where `rx` occurs in the code of an added line, as (the file's code, offset)."""
+        if not re.search(rx, text):
+            return
+        code = code_only(self.read(path))
+        start = sum(len(l) + 1 for l in code.split("\n")[:line - 1])
+        for m in re.finditer(rx, code[start:start + len(text)]):
+            yield code, start + m.start()
 
     # Tests, scripts, workflows
 
@@ -215,18 +263,16 @@ class Check:
         for path, line, text in self.added:
             if not path.startswith(("Tests/", "iOS/Tests/")) or not path.endswith(".swift"):
                 continue
-            if (not re.search(r"\b(?:Task|Thread)\.sleep\(|\bu?sleep\(|\bRunLoop\.\w+\.run\(until", text)
-                    or text.lstrip().startswith("//") or re.search(r"//\s*delay:\s*\w+", text)):
+            if re.search(r"//\s*delay:\s*\w+", text):
                 continue
-            # A poll has its loop on this line or just above.
-            above = self.read(path).split("\n")[max(0, line - 6):line]
-            if not re.search(r"\b(?:while|for|repeat)\b(?!:)", re.sub(r"\(for:", "(", "\n".join(above))):
-                self.fail("test-sleep", path, line, "A fixed sleep in a test.")
+            for code, position in self.calls(path, line, text, r"\b(?:Task(?:<[^>]*>)?|Thread)\.sleep\(|(?<!\.)\bu?sleep\(|\bRunLoop\.\w+\.run\(until"):
+                if not any(re.search(r"\b(?:while|for|repeat)\b", header) for _, header in enclosing(code, position)):
+                    self.fail("test-sleep", path, line, "A fixed sleep in a test.")
 
     def scripts(self):
         files = {p: self.read(p) for p in self.paths
                  if re.search(r"\.(sh|py|yml|swift)$", p) and not ENFORCEMENT.fullmatch(p)}
-        for path, line, m in self.matches(r"\b(?:killall|pkill)\b[^\n]*\b[Vv]ane\b", files):
+        for path, line, m in self.matches(r"\b(?:killall|pkill)\b[^\n]*\b[Vv]ane\b|\bkill\b[^\n]*\bpgrep\b[^\n]*\b[Vv]ane\b|\bpgrep\b[^\n]*\b[Vv]ane\b[^\n]*\bkill\b|\bquit app[^\n]*\bVane\b", files):
             self.fail("blanket-kill", path, line, f"`{m[0].strip()}`")
         for path, line, m in self.matches(r"actions/cache\S*", {k: v for k, v in files.items() if k.endswith("/release.yml")}):
             self.fail("release-cache", path, line, f"`{m[0]}` in the release workflow.")
@@ -245,14 +291,16 @@ class Check:
             where = lambda m: (path, plain.count("\n", 0, m.start()) + 1)
             for m in re.finditer(r"!\[\s*\]\(|<img\b(?![^>]*\balt=\"[^\"]+\")[^>]*>", plain):
                 self.fail("doc-alt", *where(m), f"No alt text: {m[0][:80]}")
-            for m in re.finditer(r"\]\(([^)\s]+)[^)]*\)|(?:src|href)=\"([^\"]+)\"", plain):
-                target = m[1] or m[2]
+            for m in re.finditer(r"\]\(<?([^)\s>]+)[^)]*\)|(?:src|href)=\"([^\"]+)\"|^ {0,3}\[[^\]^][^\]]*\]:\s*<?([^\s>]+)", plain, re.M):
+                target = m[1] or m[2] or m[3]
                 if not re.match(r"[a-z]+:|//", target) and not self.resolves(path, target):
                     self.fail("doc-link", *where(m), f"{target} does not exist.")
             if GUIDES.fullmatch(path):
                 for m in re.finditer(r"```mermaid\n(.*?)```", text, re.S):
-                    nodes = set(re.findall(r"(?:^|[\s&])(\w+)\s*[\[({]", m[1])) - {"subgraph"}
-                    if m[1].split()[0] in ("flowchart", "graph") and len(nodes) > 8:
+                    rows = re.sub(r'"[^"]*"|\|[^|\n]*\||\[[^\]\n]*\]|\([^)\n]*\)|\{[^}\n]*\}', " ", m[1]).strip().split("\n")
+                    nodes = {n for row in rows[1:] for n in re.findall(r"(?<![\w:])[A-Za-z]\w*", re.sub(r"--\s+[^->\n]+\s+--", "--", row))
+                             if not re.match(r"\s*(?:subgraph|end|direction|style|linkStyle|class|classDef|click|%%)\b", row)}
+                    if re.match(r"flowchart|graph", rows[0]) and len(nodes) > 8:
                         self.fail("doc-diagram", *where(m), f"A diagram with {len(nodes)} nodes.")
                 for m in re.finditer(r"\*\*([^*\n]+(?:→[^*\n]+)+)\*\*", plain):
                     for label in map(str.strip, m[1].split("→")):
@@ -261,7 +309,7 @@ class Check:
 
     def resolves(self, path, target):
         file, _, anchor = target.partition("#")
-        file = os.path.normpath(os.path.join(os.path.dirname(path), file)) if file else path
+        file = os.path.normpath(os.path.join("" if file[0] == "/" else os.path.dirname(path), file.lstrip("/"))) if file else path
         if file not in self.paths:
             return file in self.folders
         if not anchor or file not in self.docs:
@@ -286,11 +334,17 @@ class Check:
                     self.fail("doc-stale", path, text.count("\n", 0, m.start()) + 1, f"“{m[1]}” is no longer in the app.")
         if not self.whole_change:
             return  # The guide may come in a later commit; pushing and CI check the whole change.
-        row = re.compile(r'\b(?:SettingsRow\(|DataRow\(.*?title:\s*)"((?:[^"\\]|\\.)*)"')
-        before = {label for _, _, text in self.removed for label in row.findall(text)}
-        for path, line, text in self.added:
-            for label in row.findall(text) if path.startswith("Sources/") else ():
-                if label not in before and "\\(" not in label and not any(label in guide for guide in guides.values()):
+        row = re.compile(r'\b(?:SettingsRow\(|DataRow\([^")]*(?:"[^"]*"[^")]*)?title:)\s*"((?:[^"\\]|\\.)*)"')
+        before = {label for _, _, text in self.removed for label in LITERAL.findall(text)}
+        added = {(path, line) for path, line, _ in self.added}
+        named = {part.strip() for guide in guides.values() for bold in re.findall(r"\*\*([^*\n]+)\*\*", guide) for part in bold.split("→")}
+        everything = "\n".join(guides.values())
+        for path in sorted({p for p, _ in added} & set(self.swift)):
+            for m in row.finditer(self.swift[path]):
+                label, line = m[1], self.swift[path].count("\n", 0, m.end()) + 1
+                # One word is too common to look for in running text, so it must be in bold.
+                known = label in named or " " in label and re.search(rf"(?<!\w){re.escape(label)}(?!\w)", everything)
+                if (path, line) in added and label not in before and "\\(" not in label and not known:
                     self.fail("doc-new-setting", path, line, f"The setting “{label}” is in no guide.")
 
     def rules_alone(self):

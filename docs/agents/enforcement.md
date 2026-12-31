@@ -15,7 +15,7 @@ flowchart LR
 | --- | --- | --- |
 | CI, `checks` | `scripts/check-rules.py` on the whole change | No: `main` requires it, administrators included. |
 | `.githooks/pre-push` | The same, plus release tag format and no pushes to `main` | With `--no-verify`, which the agent guard refuses. |
-| `.githooks/pre-commit` | The same on what is staged, plus no commits on `main` or, for agents, in the primary checkout | As above. |
+| `.githooks/pre-commit` | The same on what is staged, plus no commits on `main` or, for agents, in a primary checkout that has worktrees | As above. |
 | `.claude/settings.json` | `scripts/agent-guard.py` on every Claude Code shell command | It is a guard rail: a command inside a script gets past it. |
 
 One gap remains: a pull request runs its own copy of the workflow and the checks, so one that
@@ -42,10 +42,11 @@ that needs time to pass (for example, to show that nothing happens).
 | [Modules](modules.md) | Layers and declared imports; `package` instead of `public`; `package final class`; every `install()` called; hooks in `…Hooks.swift`; display links and `TimelineView` only in `vane`; no cross-module optimization in `vane`; size budgets; no UI in `VaneCore`; source paths that exist | `check-rules.py`, `check-modules.py` |
 | [UI motion](ui-motion.md) | New `withAnimation` calls in the Mac app respect Reduce Motion and Battery Saver | `check-rules.py` |
 | [Native fixtures](native-fixtures.md) | No new fixed sleeps in tests | `check-rules.py` |
-| [Documentation](docs.md) | Image format, size and alt text; diagram size; links; menu and settings paths match the app; removed labels leave the guides; new settings are in a guide | `check-rules.py` |
-| [Test apps](test-apps.md) | No `killall` or `pkill` on Vane | `check-rules.py`, `agent-guard.py` |
+| [Documentation](docs.md) | Image format, size and alt text; diagram size; links; menu and settings paths match the app; removed labels leave the guides; new settings rows are in a guide | `check-rules.py` |
+| [Test apps](test-apps.md) | No stopping Vane by name (`killall`, `pkill`, `pgrep`, `quit app`) | `check-rules.py`, `agent-guard.py` |
 | [Worktrees](worktrees.md) | No forced removal; no agent commits in the primary checkout | `agent-guard.py`, `pre-commit` |
-| [PR workflow](workflow.md) | No commits or pushes to `main`; squash only; no `--admin`; branch protection untouched | hooks, `agent-guard.py`, GitHub |
+| [PR workflow](workflow.md) | No commits or pushes to `main` | hooks, GitHub |
+| | Squash only; no `--admin`; branch protection untouched | `agent-guard.py` |
 | [Releases](../RELEASING.md) | Tag format and one-step bumps; no nightly tags by hand; no caches in the release workflow | `pre-push`, `check-rules.py` |
 
 ## What still needs a person or a reviewer

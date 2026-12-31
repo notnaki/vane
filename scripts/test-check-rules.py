@@ -49,7 +49,19 @@ BREAKS = [
     ("per-frame", "Sources/VaneAI/Install.swift", "var link: CADisplayLink?\n"),
     ("motion", "Sources/Vane/Tabs.swift", "withAnimation(.easeOut) { shown = true }\n"),
     ("test-sleep", "Tests/VaneTests/TabTests.swift", SLEEP + "\n"),
+    ("test-sleep", "Tests/VaneTests/TabTests.swift", f"func a() {{\n    for t in tabs {{ t.close() }}\n    // Wait for it\n    {SLEEP}\n}}\n"),
+    ("test-sleep", "Tests/VaneTests/TabTests.swift", "try? await Task<Never, Never>.sleep(for: .seconds(1))\n"),
+    ("motion", "Sources/Vane/Tabs.swift", "func a() {\n    withAnimation(.easeOut) { model.motionShown = list.reduce(0, +) }\n}\n"),
+    ("motion", "Sources/Vane/Tabs.swift", "func a() { if Motion.reduced { } }\nfunc b() {\n    withAnimation { on = true }\n}\n"),
+    ("access-package", "Sources/VaneAI/Install.swift", "nonisolated public func open() {}\n"),
+    ("access-package", "Sources/VaneAI/Install.swift", "public nonisolated(unsafe) static var open = 1\n"),
+    ("hook-location", "Sources/Vane/Tabs.swift", "    static package nonisolated(unsafe) var ask: () -> Void = {}\n"),
     ("blanket-kill", "scripts/clean.sh", "killall -9 Vane\n"),
+    ("blanket-kill", "scripts/clean.sh", "kill $(pgrep -x Vane)\n"),
+    ("doc-diagram", "docs/BROWSING.md", "```mermaid\nflowchart LR\n  a --> b --> c --> d --> e --> f --> g --> h --> i\n```\n"),
+    ("doc-link", "docs/BROWSING.md", "[x][y]\n\n[y]: GONE.md\n"),
+    ("doc-new-setting", "Sources/VaneAI/Install.swift", 'SettingsRow(\n    "Loud mode") {}\n'),
+    ("doc-new-setting", "Sources/VaneAI/Install.swift", 'SettingsRow("Turn") {}\n'),
     ("release-cache", ".github/workflows/release.yml", "      - uses: actions/cache/save@v6\n"),
     ("doc-image", "docs/images/a.png", b"\x89PNG0000000000000000000000000000"),
     ("doc-image", "docs/images/big.webp", WEBP + b"\x40\x06" + bytes(210 * 1024)),
@@ -65,6 +77,10 @@ BREAKS = [
 PASSES = [
     ("Sources/Vane/Tabs.swift", "withAnimation(Motion.reduced ? nil : Look.quick) { shown = true }\n// withAnimation(.easeOut) { }\n"),
     ("Tests/VaneTests/TabTests.swift", f"while !ready {{\n    {SLEEP}\n}}\n" + "\n" * 9 + f"{SLEEP} // delay: nothing may open meanwhile\n"),
+    ("Tests/VaneTests/TabTests.swift", "while !ready {\n" + "    step()\n" * 9 + f"    if slow {{ {SLEEP} }}\n}}\n"),
+    ("Sources/Vane/Tabs.swift", "func a() {\n    let animation = Motion.reduced ? nil : Look.quick\n    withAnimation(animation) { on = true }\n}\n"),
+    ("Sources/Vane/Tabs.swift", "func b() {\n    withAnimation(\n        reduceMotion ? nil : Look.quick) { on = true }\n}\n"),
+    ("docs/BROWSING.md", "[a](<BROWSING.md>) [b](/docs/BROWSING.md#fonts-and-colours)\n\n```mermaid\n```\n"),
     ("docs/images/fine.webp", WEBP + b"\x40\x06" + bytes(9)),
     ("scripts/clean.sh", 'kill -TERM "$pid"\n'),
     ("Sources/VaneAI/Install.swift", 'SettingsRow("Fonts") {}\n'),
@@ -74,12 +90,18 @@ BLOCKED = [
     "git commit --no-verify -m x", "git commit -anm x", "cd a && git push --no-verify", "git -c core.hooksPath=/dev/null commit -m x",
     "git config core.hooksPath /dev/null", "git config --unset core.hooksPath", "bash -c 'git commit -n -m x'",
     "killall Vane", "sleep 1; /usr/bin/pkill -f vane", "git -C a worktree remove --force b",
-    "gh pr merge 5", "gh pr merge 5 --squash --admin", "gh api -X DELETE repos/a/b/branches/main/protection",
+    'out="$(git push --no-verify 2>&1)"', "bash -lc 'git push --no-verify'", "timeout 60 git commit --no-verify",
+    "git --git-dir .git commit --no-verify", "kill $(pgrep -x Vane)", "pgrep -x Vane | xargs kill -9", "osascript -e 'quit app \"Vane\"'",
+    "while ! gh pr merge 5; do sleep 1; done", "gh api -X PUT repos/o/r/pulls/5/merge -f merge_method=merge",
+    "echo a # it's fine\ngit push --no-verify", "gh pr merge 5", "gh pr merge 5 --squash --admin", "gh api -X DELETE repos/a/b/branches/main/protection",
 ]
 ALLOWED = [
     "git commit -m 'never use --no-verify or killall Vane'", "git commit -am 'n'", "git commit -F - <<'EOF'\nkillall Vane\nEOF",
     "git push -n", "git log -n 3", "git config core.hooksPath .githooks", "git config --get core.hooksPath", "git config core.hooksPath",
     "gh pr merge 5 --squash", "gh api repos/a/b/branches/main/protection", "git worktree remove a", "grep -rn 'pkill vane' docs",
+    "git config --get core.hooksPath 2>/dev/null", "git grep core.hooksPath docs", "git log --grep core.hooksPath main",
+    "gh pr merge 5 -sd", "gh pr merge --help", "git commit -uno -m x", "pgrep -x Vane; kill 123",
+    "# don't skip\ngit commit -m 'explain why --no-verify is refused'", "git commit -m \"$(cat <<'EOF'\nnot killall Vane\nEOF\n)\"",
     "kill -TERM 123", "echo 'unbalanced",
 ]
 
@@ -162,11 +184,21 @@ def hooks():
                 run(root, "git", "tag", "-d", tag)
         write(root, [("README.md", "more\n")])
         run(root, "git", "add", "README.md")
+        assert run(root, "git", "worktree", "add", "-q", "linked", "-b", "other").returncode == 0
         assert "primary checkout" in commit(CLAUDECODE="1").stderr
         run(root, "git", "switch", "-q", "main")
         assert "you are on main" in commit().stderr
         run(root, "git", "switch", "-q", "task")
         assert commit().returncode == 0
+        # Resolving a conflict with main must not blame this branch for main's changes.
+        tree = root / "linked"
+        write(tree, [("README.md", "theirs\n"), ("Sources/Vane/Tabs.swift", "// theirs\n"), ("scripts/check-rules.py", "# theirs\n")])
+        run(tree, "git", "commit", "-qanm", "theirs")
+        assert run(root, "git", "merge", "other").returncode
+        (root / "README.md").write_text("# Vane\n\nTurn on **Quiet mode**.\n")
+        run(root, "git", "add", "README.md")
+        merged = commit()
+        assert merged.returncode == 0, merged
 
 
 def guard(call, blocked):
