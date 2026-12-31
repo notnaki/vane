@@ -2712,7 +2712,15 @@ extension TabStore {
             let heldPreviousPage = previousPage.map { previous in
                 (holder as? NSView).map { $0 === previous || $0.isDescendant(of: previous) } ?? false
             } ?? false
-            let nobody = holder == nil || holder === window || heldPreviousPage
+            // Another pane of the split: it stays on screen, so nothing else takes it from there.
+            let heldOtherPane = (holder as? NSView).map { holder in
+                self.onScreenTabs.contains { tab in
+                    guard tab.id != self.current, let pane: NSView = tab.easelSession.map({
+                        EaselTabPage.host($0, in: window.contentView) }) ?? tab.existingWeb else { return false }
+                    return holder.isDescendant(of: pane)
+                }
+            } ?? false
+            let nobody = holder == nil || holder === window || heldPreviousPage || heldOtherPane
                 || (holder as? NSView).map { $0.window !== window } ?? false
             let page = activePageResponder
             if Windows.handsKeyboardBack(nobodyHasIt: nobody, hasPage: page != nil,

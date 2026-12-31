@@ -69,5 +69,18 @@ import XCTest
         window.makeFirstResponder(nil)
         try click(second)
         try await compatibilityWait { store.current == second.id && onPage(second) }
+
+        // The other pane of a split stays on screen with the keyboard; the one picked takes it.
+        store.addPane(first.id)
+        try await compatibilityWait {
+            host.layoutSubtreeIfNeeded()
+            return store.onScreenTabs.count == 2 && first.web.window === window && second.web.window === window
+        }
+        try await compatibilityWait { onPage(first) }   // adding it hands the keyboard over
+        store.current = second.id
+        XCTAssertTrue(window.makeFirstResponder(second.web))
+        store.current = first.id
+        store.focusPage()
+        try await compatibilityWait { onPage(first) }
     }
 }
