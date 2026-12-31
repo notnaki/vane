@@ -74,15 +74,49 @@ import XCTest
     func stop() { listener.cancel(); connections.forEach { $0.cancel() } }
 }
 
-@MainActor func compatibilityWait(file: StaticString = #filePath, line: UInt = #line,
+/// Waits up to `limit` for `condition`. Time the main thread was blocked does not count: on
+/// GitHub's runners the macOS sandbox call WebKit makes for every new page process
+/// (`registerUserInstalledFonts`) sometimes takes 5 seconds, and two of them left a page no time.
+/// Each block is printed, so one of Vane's own still shows.
+@MainActor func compatibilityWait(limit: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line,
                                   _ condition: () async throws -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(10)
+    let main = MainThreadBlocks()
+    defer { main.stop() }
+    let start = ContinuousClock.now
     while try await !condition() {
-        if ContinuousClock.now >= deadline {
+        if ContinuousClock.now - start - main.blocked >= limit {
             XCTFail("Compatibility fixture timed out", file: file, line: line)
             throw NSError(domain: "CompatibilityTimeout", code: 1)
         }
         try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// How long the main thread has been unable to run anything. A page slow to answer is not that.
+@MainActor private final class MainThreadBlocks {
+    private var total = Duration.zero, beat = ContinuousClock.now
+    private var beating: Task<Void, Never>?
+
+    init() {
+        beating = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(20))
+                self?.count()
+            }
+        }
+    }
+
+    /// Never more than half a minute: a test that keeps blocking has to end.
+    var blocked: Duration { count(); return min(total, .seconds(30)) }
+
+    func stop() { beating?.cancel() }
+
+    private func count() {
+        let now = ContinuousClock.now, gap = now - beat
+        beat = now
+        guard gap > .milliseconds(500) else { return }
+        total += gap
+        NativeFixtureDiagnostics.emit("main thread blocked for \(gap)")
     }
 }
 
