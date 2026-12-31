@@ -116,7 +116,7 @@ import XCTest
         beat = now
         guard gap > .milliseconds(500) else { return }
         total += gap
-        print("Vane fixture diagnostic: main thread blocked for \(gap)")
+        NativeFixtureDiagnostics.emit("main thread blocked for \(gap)")
     }
 }
 

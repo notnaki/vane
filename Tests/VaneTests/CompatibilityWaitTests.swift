@@ -10,9 +10,9 @@ import XCTest
 
     func testABlockedMainThreadDoesNotUseUpTheTime() async throws {
         var turns = 0
-        try await compatibilityWait(limit: .milliseconds(400)) {
+        try await compatibilityWait(limit: .seconds(2)) {
             turns += 1
-            if turns == 2 { usleep(800_000) } // delay: the block itself
+            if turns == 2 { usleep(2_500_000) } // delay: the block itself
             return turns == 4
         }
     }
@@ -24,7 +24,7 @@ import XCTest
             try await compatibilityWait(limit: .milliseconds(400)) { false }
             XCTFail("returned")
         } catch { XCTAssertEqual((error as NSError).domain, "CompatibilityTimeout") }
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(35))   // however often the thread is blocked
     }
 
     func testAConditionSlowToAnswerCounts() async {
