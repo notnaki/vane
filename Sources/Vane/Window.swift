@@ -2713,7 +2713,8 @@ extension TabStore {
                 (holder as? NSView).map { $0 === previous || $0.isDescendant(of: previous) } ?? false
             } ?? false
             // Another pane of the split: it stays on screen, so nothing else takes it from there.
-            let heldOtherPane = (holder as? NSView).map { holder in
+            // Not mid-press: a click into a pane may only make it the current one on release.
+            let heldOtherPane = NSEvent.pressedMouseButtons == 0 && (holder as? NSView).map { holder in
                 self.onScreenTabs.contains { tab in
                     guard tab.id != self.current, let pane: NSView = tab.easelSession.map({
                         EaselTabPage.host($0, in: window.contentView) }) ?? tab.existingWeb else { return false }
