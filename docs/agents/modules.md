@@ -78,6 +78,6 @@ drive `vane` reach the real features.
 
 ## Budgets
 
-`scripts/check-modules.py` (CI `changes` job) fails when a module grows past its line
+`scripts/check-modules.py` (run by [the project rules](enforcement.md)) fails when a module grows past its line
 budget, when `VaneCore` imports a UI framework, or when a script or workflow names a source
 path that no longer exists. When `vane` nears its budget, move a cold-path feature out.

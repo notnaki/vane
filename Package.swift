@@ -20,7 +20,7 @@ let package = Package(
     products: [.executable(name: "vane", targets: ["VaneApp"]), .executable(name: "vane-cli", targets: ["VaneCLI"])],
     targets: [
         // The binary keeps the name `vane`; its target is only main.swift.
-        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "VaneControl"], path: "Sources/VaneApp"),
+        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "VaneControl"], path: "Sources/VaneApp"),
         // The shell client: Foundation only, no `vane` import, so it starts instantly.
         .executableTarget(name: "VaneCLI", path: "Sources/VaneCLI"),
         .target(

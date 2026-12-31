@@ -1,0 +1,32 @@
+#!/bin/bash
+# The whole branch against main, as CI will check it, plus the release tag format.
+set -euo pipefail
+stop() { printf 'Push blocked: %s\n' "$@" >&2; exit 1; }
+rules="$(git rev-parse --show-toplevel)/scripts/check-rules.py"
+
+while read -r _ sha remote_ref _; do
+  [[ $sha =~ ^0+$ ]] && continue # a deletion
+  case $remote_ref in
+    refs/heads/main)
+      stop "main only takes squash-merged pull requests. Fix: push a task branch and open one (docs/agents/workflow.md)" ;;
+    refs/tags/v*)
+      tag=${remote_ref#refs/tags/}
+      [[ $tag != *-nightly.* ]] || stop "$tag: nightly tags are made by the release workflow only (docs/RELEASING.md)"
+      [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || stop "$tag is not vMAJOR.MINOR.PATCH (docs/RELEASING.md)"
+      last=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$tag" | sort -V | tail -1 || true)
+      IFS=. read -r major minor patch <<<"${last#v}"
+      core=${tag%%-*}
+      if [ -n "$last" ]; then
+        case $core in
+          "v$major.$minor.$((patch + 1))" | "v$major.$((minor + 1)).0" | "v$((major + 1)).0.0") ;;
+          *) stop "$tag does not follow $last by one patch, minor or major step (docs/RELEASING.md)" ;;
+        esac
+      fi ;;
+    refs/heads/*)
+      # Branches without the app (website) have no rules to check.
+      git cat-file -e "$sha:scripts/check-rules.py" 2>/dev/null || continue
+      base=$(git merge-base origin/main "$sha") || stop "no common history with origin/main. Fix: git fetch origin main"
+      git diff --check "$base" "$sha" -- || stop "whitespace errors or conflict markers, listed above"
+      python3 "$rules" --base "$base" --head "$sha" ;;
+  esac
+done
