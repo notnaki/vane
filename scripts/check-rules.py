@@ -96,7 +96,7 @@ LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 def code_only(text):
     """Swift with comments and string contents blanked, so every offset stays the same."""
-    return re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/',
+    return re.sub(r'(#+)"[\s\S]*?"\1|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/',
                   lambda m: re.sub(r"[^\n]", " ", m[0]), text)
 
 
@@ -109,12 +109,28 @@ def enclosing(code, position):
         elif code[i] == "{" and depth:
             depth -= 1
         elif code[i] == "{":
-            start = max(code.rfind(c, 0, i) for c in "{};") + 1
-            header = code[start:i]
-            last = re.split(r"\n(?=[ \t]*(?:\w|@))", header)[-1]  # the statement the block belongs to
-            yield start, last
-            if re.search(r"\b(?:func|init|var|deinit|subscript)\b", last):
+            start = statement(code, i)
+            yield start, code[start:i]
+            if re.search(r"\b(?:func|init|var|deinit|subscript)\b", code[start:i]):
                 return
+
+
+def statement(code, end):
+    """Where the statement before `end` starts; it may span lines and hold closures of its own."""
+    depth = 0
+    for i in range(end - 1, -1, -1):
+        c = code[i]
+        if c in ")]}":
+            depth += 1
+        elif c in "([{":
+            if not depth:
+                return i + 1
+            depth -= 1
+        elif not depth and (c == ";" or c == "\n"
+                            and not re.search(r"[,&|+\-*/=<>?:.]\s*$", code[max(0, i - 200):i])
+                            and not re.match(r"\s*(?:[&|?:.,+*/={-]|(?:async|throws|rethrows|where|else)\b)", code[i:i + 200])):
+            return i + 1
+    return 0
 
 
 def git(*args, **options):
@@ -245,7 +261,7 @@ class Check:
                         if not depth:
                             break
                 # The check may come earlier in the function: a guard, or the animation's own `let`.
-                if not re.search(r"Motion\.|\b\w*[rR]educed?(?:Motion)?\b(?!\s*[({])|\bmotion\(", code[start:end]):
+                if not re.search(r"Motion\.|\b\w*[rR]educe(?:d|Motion|dMotion)\b|\bmotion\(", code[start:end]):
                     self.fail("motion", path, line, "withAnimation without a Reduce Motion check.")
 
     def calls(self, path, line, text, rx):
@@ -327,7 +343,8 @@ class Check:
     def labels(self):
         guides = {p: t for p, t in self.docs.items() if GUIDES.fullmatch(p)}
         gone = {label for path, _, text in self.removed if path.startswith("Sources/") and path.endswith(".swift")
-                for label in LITERAL.findall(text) if len(label) > 3 and label[0].isupper()} - self.literals
+                for label in LITERAL.findall(text) if len(label) > 3 and label[0].isupper()}
+        gone = {label for label in gone if not any(label in kept for kept in self.literals)}  # it may be part of a longer one
         for path, text in guides.items():
             for m in re.finditer(r"\*\*([^*\n→]+)\*\*", text):  # doc-label covers paths with arrows
                 if m[1].strip() in gone:

@@ -36,7 +36,7 @@ def commands(text, depth=0):
     Quoted text stays part of its word; comments, redirections and heredoc bodies are dropped."""
     if depth > 4:
         return
-    text = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(?:.*?\n)??\s*\2(?=\n|\)|$)", r"\3", text, flags=re.S)
+    text = re.sub(r"<<-?\s*\\?(['\"]?)([\w-]+)\1([^\n]*)\n(?:.*?\n)??\s*\2(?=\n|\)|$)", r"\3", text, flags=re.S)
     words, word, quote, skip, inner, i = [], None, "", False, [], 0
     text += "\n"
     while i < len(text):
@@ -128,7 +128,7 @@ def problem(command):
                     "Leave it at .githooks and fix what the checks report.", "docs/agents/enforcement.md")
         action = args[0] if args else ""
         skips = "--no-verify" in args or action == "commit" and any(
-            re.match(r"-[^-mFCctuS]*n", a) for a in args[1:])
+            re.match(r"-[a-zA-Z]+$", a) and re.match(r"-[^mFCctuS]*n", a) for a in args[1:])
         if action in ("commit", "push", "merge", "am", "rebase") and skips:
             return ("Skipping the hooks skips the project rules; CI would fail on the same problem later.",
                     "Fix what the hook reports, then run the command without that option.", "docs/agents/enforcement.md")

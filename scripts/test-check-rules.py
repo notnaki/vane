@@ -53,6 +53,7 @@ BREAKS = [
     ("test-sleep", "Tests/VaneTests/TabTests.swift", "try? await Task<Never, Never>.sleep(for: .seconds(1))\n"),
     ("motion", "Sources/Vane/Tabs.swift", "func a() {\n    withAnimation(.easeOut) { model.motionShown = list.reduce(0, +) }\n}\n"),
     ("motion", "Sources/Vane/Tabs.swift", "func a() { if Motion.reduced { } }\nfunc b() {\n    withAnimation { on = true }\n}\n"),
+    ("motion", "Sources/Vane/Tabs.swift", "struct V {\n    let a = Motion.reduced\n    func b(x: Int,\n           y: Int) {\n        withAnimation(.easeOut) { on = true }\n    }\n}\n"),
     ("access-package", "Sources/VaneAI/Install.swift", "nonisolated public func open() {}\n"),
     ("access-package", "Sources/VaneAI/Install.swift", "public nonisolated(unsafe) static var open = 1\n"),
     ("hook-location", "Sources/Vane/Tabs.swift", "    static package nonisolated(unsafe) var ask: () -> Void = {}\n"),
@@ -80,6 +81,9 @@ PASSES = [
     ("Tests/VaneTests/TabTests.swift", "while !ready {\n" + "    step()\n" * 9 + f"    if slow {{ {SLEEP} }}\n}}\n"),
     ("Sources/Vane/Tabs.swift", "func a() {\n    let animation = Motion.reduced ? nil : Look.quick\n    withAnimation(animation) { on = true }\n}\n"),
     ("Sources/Vane/Tabs.swift", "func b() {\n    withAnimation(\n        reduceMotion ? nil : Look.quick) { on = true }\n}\n"),
+    ("Sources/Vane/Tabs.swift", "func c() {\n    if reduceMotion { on = true } else { withAnimation(.easeOut) { on = true } }\n}\n"),
+    ("Tests/VaneTests/TabTests.swift", f"while !tabs.contains(where: {{ $0.ready }}) {{ {SLEEP} }}\nwhile now < deadline,\n      loading {{ {SLEEP} }}\nwhile !a\n      && b {{ {SLEEP} }}\n"),
+    ("Sources/Vane/Tabs.swift", ('"Quiet mode"', '" · Quiet mode"')),
     ("docs/BROWSING.md", "[a](<BROWSING.md>) [b](/docs/BROWSING.md#fonts-and-colours)\n\n```mermaid\n```\n"),
     ("docs/images/fine.webp", WEBP + b"\x40\x06" + bytes(9)),
     ("scripts/clean.sh", 'kill -TERM "$pid"\n'),
@@ -97,6 +101,7 @@ BLOCKED = [
 ]
 ALLOWED = [
     "git commit -m 'never use --no-verify or killall Vane'", "git commit -am 'n'", "git commit -F - <<'EOF'\nkillall Vane\nEOF",
+    "git commit -m Tidy -m '- Renames the button'", "git commit -F - <<\\EOF\nkillall Vane\nEOF", "git commit -F - <<'END-MSG'\nkillall Vane\nEND-MSG",
     "git push -n", "git log -n 3", "git config core.hooksPath .githooks", "git config --get core.hooksPath", "git config core.hooksPath",
     "gh pr merge 5 --squash", "gh api repos/a/b/branches/main/protection", "git worktree remove a", "grep -rn 'pkill vane' docs",
     "git config --get core.hooksPath 2>/dev/null", "git grep core.hooksPath docs", "git log --grep core.hooksPath main",
