@@ -434,7 +434,7 @@ extension Selection {
     /// ponytail: "the sidebar has focus" is read as "nothing that types has focus". The
     /// sidebar is a pile of SwiftUI rows with no focus ring and nothing to make first
     /// responder, so there is no state to ask; this is the same question from the other
-    /// end. Ceiling: ⌘A anywhere on the chrome selects the section. Upgrade path: give the
+    /// end. Ceiling: a click on a row leaves the page its focus, so ⌘A is then the page's. Upgrade path: give the
     /// row list a real `@FocusState` and ask that instead.
     @MainActor static func selectAll(in window: NSWindow) -> Bool {
         guard !typing(window.firstResponder),
