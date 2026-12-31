@@ -96,7 +96,7 @@ LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 def code_only(text):
     """Swift with comments and string contents blanked, so every offset stays the same."""
-    return re.sub(r'(#+)"[\s\S]*?"\1|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/',
+    return re.sub(r'(#+)("""|")[\s\S]*?\2\1|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/',
                   lambda m: re.sub(r"[^\n]", " ", m[0]), text)
 
 
@@ -110,8 +110,11 @@ def enclosing(code, position):
             depth -= 1
         elif code[i] == "{":
             start = statement(code, i)
-            yield start, code[start:i]
-            if re.search(r"\b(?:func|init|var|deinit|subscript)\b", code[start:i]):
+            header = code[start:i]
+            while header != (header := re.sub(r"\{[^{}]*\}", " ", header)):
+                pass  # closures inside the header are not the header
+            yield start, header
+            if re.search(r"\b(?:func|init|var|deinit|subscript)\b", header):
                 return
 
 
@@ -127,7 +130,7 @@ def statement(code, end):
                 return i + 1
             depth -= 1
         elif not depth and (c == ";" or c == "\n"
-                            and not re.search(r"[,&|+\-*/=<>?:.]\s*$", code[max(0, i - 200):i])
+                            and not re.search(r"(?:[,&|+\-*/=<:.]|\s[?>])\s*$", code[max(0, i - 200):i])
                             and not re.match(r"\s*(?:[&|?:.,+*/={-]|(?:async|throws|rethrows|where|else)\b)", code[i:i + 200])):
             return i + 1
     return 0
@@ -344,7 +347,8 @@ class Check:
         guides = {p: t for p, t in self.docs.items() if GUIDES.fullmatch(p)}
         gone = {label for path, _, text in self.removed if path.startswith("Sources/") and path.endswith(".swift")
                 for label in LITERAL.findall(text) if len(label) > 3 and label[0].isupper()}
-        gone = {label for label in gone if not any(label in kept for kept in self.literals)}  # it may be part of a longer one
+        # A label may be one part of a longer literal: " · Press Esc to exit".
+        gone -= {part.strip() for kept in self.literals for part in re.split(r"\\\([^)]*\)|[·—▸:\n]", kept)}
         for path, text in guides.items():
             for m in re.finditer(r"\*\*([^*\n→]+)\*\*", text):  # doc-label covers paths with arrows
                 if m[1].strip() in gone:

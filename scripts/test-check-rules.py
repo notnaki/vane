@@ -73,6 +73,7 @@ BREAKS = [
     ("doc-link", "docs/BROWSING.md", "[x](#no-such-heading)\n"),
     ("doc-label", "docs/BROWSING.md", "**Settings → Apearance**\n"),
     ("doc-stale", "Sources/Vane/Tabs.swift", ('let q = "Quiet mode"\n', "")),
+    ("doc-stale", "Sources/Vane/Tabs.swift", ('"Quiet mode"', '"Quiet mode could not start"')),
     ("doc-new-setting", "Sources/VaneAI/Install.swift", 'SettingsRow("Loud mode") {}\n'),
 ]
 PASSES = [
@@ -82,6 +83,8 @@ PASSES = [
     ("Sources/Vane/Tabs.swift", "func a() {\n    let animation = Motion.reduced ? nil : Look.quick\n    withAnimation(animation) { on = true }\n}\n"),
     ("Sources/Vane/Tabs.swift", "func b() {\n    withAnimation(\n        reduceMotion ? nil : Look.quick) { on = true }\n}\n"),
     ("Sources/Vane/Tabs.swift", "func c() {\n    if reduceMotion { on = true } else { withAnimation(.easeOut) { on = true } }\n}\n"),
+    ("Sources/Vane/Tabs.swift", 'func d() {\n    let animation = Motion.reduced ? nil : Look.quick\n    let js = #"""\n{ a[href*="#"]\n"""#\n    var t: Task?\n'
+     "    if y { var x = 1; go(x) } else { withAnimation(animation) { on = true } }\n}\n"),
     ("Tests/VaneTests/TabTests.swift", f"while !tabs.contains(where: {{ $0.ready }}) {{ {SLEEP} }}\nwhile now < deadline,\n      loading {{ {SLEEP} }}\nwhile !a\n      && b {{ {SLEEP} }}\n"),
     ("Sources/Vane/Tabs.swift", ('"Quiet mode"', '" · Quiet mode"')),
     ("docs/BROWSING.md", "[a](<BROWSING.md>) [b](/docs/BROWSING.md#fonts-and-colours)\n\n```mermaid\n```\n"),
