@@ -742,7 +742,7 @@ package final class VaneWindow: NSWindow {
            MainActor.assumeIsolated({
                !Self.isInPage(responder) && NativeSidebarNavigation.hasControl(at: mousePress, in: self)
            }) {
-            if !MainActor.assumeIsolated({ Self.isInPage(firstResponder) }) { super.makeFirstResponder(nil) }
+            if !MainActor.assumeIsolated({ Self.isInPage(firstResponder, orEasel: true) }) { super.makeFirstResponder(nil) }
             return false
         }
         return super.makeFirstResponder(responder)
@@ -751,8 +751,10 @@ package final class VaneWindow: NSWindow {
     /// Where the mouse-down being delivered landed; nil at any other time.
     private var mousePress: NSPoint?
 
-    private static func isInPage(_ responder: NSResponder?) -> Bool {
-        sequence(first: responder as? NSView, next: { $0?.superview }).contains { $0 is WKWebView }
+    private static func isInPage(_ responder: NSResponder?, orEasel: Bool = false) -> Bool {
+        sequence(first: responder as? NSView, next: { $0?.superview }).contains {
+            $0 is WKWebView || orEasel && $0 is any EaselPageHost
+        }
     }
 
     /// WebKit offers unhandled DOM keys back to AppKit asynchronously. A page can
