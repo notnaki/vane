@@ -37,8 +37,11 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci-change-scope.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
-      - name: Module rules (layers, size budgets, source paths)
-        run: python3 scripts/check-modules.py
+      # HEAD^1 is main itself, for a pull request's merge commit and for a squash merge alike.
+      - name: Project rules (docs/agents/enforcement.md)
+        run: |
+          python3 scripts/check-rules.py --base HEAD^1
+          python3 scripts/test-check-rules.py
 
       - name: Identify the tested tree
         id: tree

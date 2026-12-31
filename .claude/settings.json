@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" && git config core.hooksPath .githooks" }] }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|ExitWorktree|mcp__t3-code__pull_request_merge",
+        "hooks": [
+          { "type": "command", "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/agent-guard.py\"; [ ! -f \"$f\" ] || python3 \"$f\"" }
+        ]
+      }
+    ]
+  }
+}

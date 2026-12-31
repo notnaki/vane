@@ -1,0 +1,14 @@
+#!/bin/bash
+# Project rules on what is being committed. CI repeats them, so skipping this only delays the failure.
+set -euo pipefail
+stop() { printf 'Commit blocked: %s\n' "$@" >&2; exit 1; }
+
+[ "$(git symbolic-ref --short -q HEAD || true)" != main ] \
+  || stop "you are on main, which only takes squash-merged pull requests. Fix: git switch -c <task-branch> (docs/agents/workflow.md)"
+if [ -n "${CLAUDECODE:-}${CODEX_THREAD_ID:-}" ] \
+  && [ "$(git rev-parse --path-format=absolute --git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] \
+  && [ "$(git worktree list | wc -l)" -gt 1 ]; then # a clone with no worktrees is an agent's own, as in the cloud
+  stop "agents work in a task worktree, never the primary checkout, where the user's own work is. Fix: git worktree add <path> -b <task-branch> (AGENTS.md)"
+fi
+git diff --cached --check || stop "whitespace errors or conflict markers, listed above"
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check-rules.py" --staged

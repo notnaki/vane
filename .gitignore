@@ -2,5 +2,6 @@
 *.app/
 .DS_Store
 /tmp/
-.claude/
+.claude/*
+!.claude/settings.json
 __pycache__/

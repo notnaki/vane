@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Lines of Swift per module. The app module's budget only goes down as features move out.
 BUDGET = {"Vane": 175_000}
 DEFAULT_BUDGET = 60_000
-PLATFORM_NEUTRAL = {"VaneCore": {"AppKit", "Cocoa", "UIKit", "Carbon"}}
+PLATFORM_NEUTRAL = {"VaneCore": {"AppKit", "Cocoa", "UIKit", "SwiftUI", "Carbon"}}
 PATH_REFERENCES = ["scripts", "make-app.sh", ".github", "iOS/project.yml", "Tests", "docs", "AGENTS.md", "README.md"]
 
 
@@ -33,7 +33,8 @@ def main():
                             "move a feature into its own module (docs/agents/modules.md)")
         banned = PLATFORM_NEUTRAL.get(module.name, set())
         for f in files:
-            for name in re.findall(r"^\s*(?:@\w+\s+)*import\s+(\w+)", f.read_text(errors="ignore"), re.M):
+            for name in re.findall(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?"
+                                   r"import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?(\w+)", f.read_text(errors="ignore"), re.M):
                 if name in banned:
                     problems.append(f"{f.relative_to(ROOT)} imports {name}; {module.name} must build for iOS too")
 
@@ -41,6 +42,8 @@ def main():
     for ref in PATH_REFERENCES:
         base = ROOT / ref
         for f in ([base] if base.is_file() else base.rglob("*")):
+            if f.name == "test-check-rules.py":  # its paths belong to made-up projects
+                continue
             if not f.is_file() or f.suffix in {".png", ".json", ".car", ".icns"} or "/." in str(f.relative_to(ROOT)):
                 continue
             try:
