@@ -266,7 +266,8 @@ enum CLI {
             }
             return row[b.count]
         }
-        return known.map { ($0, distance(Array(word), Array($0))) }.filter { $0.1 <= min(2, word.count / 3) }
+        // `uninstall` is two letters from its opposite.
+        return known.filter { word != "un" + $0 }.map { ($0, distance(Array(word), Array($0))) }.filter { $0.1 <= min(2, word.count / 3) }
             .min { ($0.1, $0.0) < ($1.1, $1.0) }?.0
     }
 
@@ -881,10 +882,10 @@ enum CLI {
     private static func refuseAnotherSkill(_ directory: String) throws {
         let file = directory + "/SKILL.md"
         guard FileManager.default.fileExists(atPath: file), (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) != true else { return }
-        throw Failure.refused("\(file) is another skill called vane; move it out of the way first")
+        throw Failure.refused("\(file) isn't the skill Vane wrote, or its description was changed; move it out of the way first")
     }
 
-    /// `vane install`: the command and the skill at once, or neither. Settings' Install button runs it too.
+    /// `vane install`: the command and the skill at once, with nothing written when either is refused. Settings' Install button runs it too.
     static func install(home: String, me: String? = me) throws -> [String] {
         for folder in agents(home: home).compactMap(skillFolder) { try refuseAnotherSkill("\(home)/\(folder)") }
         return try [installCLI(home: home, me: me)] + agents(home: home).map { try installSkill(target: $0, project: false, home: home, cwd: home) }

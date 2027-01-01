@@ -117,6 +117,11 @@ final class ControlMistakeTests: XCTestCase {
         XCTAssertEqual(CLI.help(for: ["nonsense"]), CLI.usage)
     }
 
+    func testUninstallIsNotAnsweredWithInstall() {
+        let message = refusal(["uninstall"])
+        XCTAssertTrue(message.contains("unknown command uninstall") && !message.contains("vane install"), message)
+    }
+
     /// `vane install` in a home folder of its own, as Settings' Install button runs it.
     func testInstallLinksTheCommandAndTeachesTheAgentsThatAreHere() throws {
         let files = FileManager.default, home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString

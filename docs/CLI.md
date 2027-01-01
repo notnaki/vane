@@ -17,6 +17,8 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
   it needs the switch too). Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
   Opening one can take the keyboard from the app you are typing in, like any app that opens.
 
+<img src="images/install-agents.webp" width="700" alt="Settings, Advanced, Developer: the Install button beside Command and skill for agents, below the Allow agents to control Vane switch">
+
 Then put the command in place and give your agents the skill: click **Install** beside
 **Command and skill for agents**, just below that switch. It says **Installed** once both are there,
 and **Update** when one part is missing or not this Vane's: a newer Vane has a newer skill, you moved Vane,
@@ -34,7 +36,8 @@ vane install --check                                             # installed, ou
 | The skill for Claude Code, if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` |
 
 Another program's `~/.local/bin/vane` and another skill called `vane` are left alone, and the answer
-names them. Updating replaces Vane's own skill, with any changes you made to it. Agents find the command there
+names them. Updating replaces Vane's own skill, with any changes you made to it (one whose description you
+changed counts as another skill). To take it all off again, delete what the table lists. Agents find the command there
 by themselves; to type `vane` yourself, `~/.local/bin` must be on your `PATH`. One part at a time:
 `vane install-cli`, `vane skills install --target claude-code|codex|general` (`--project` puts
 the skill in the current folder instead) and `vane skills get`, which prints it.
