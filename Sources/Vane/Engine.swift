@@ -2814,6 +2814,7 @@ package struct TitleReveal: Equatable, Sendable {
             // Stop had retired it already. Only now has WebKit's url fallen back as well.
             if w === existingWeb, let navigation, navigation === stoppedLoad {
                 stoppedLoad = nil
+                (w as? LinkContextWebView)?.steps.ownLoad = false
                 provisional = false
                 provisionalTarget = nil
                 // Nothing committed yet: the typed address stays, to correct or try again. The
@@ -3204,6 +3205,9 @@ package struct TitleReveal: Equatable, Sendable {
         let policyHandler = decisionHandler
         #endif
         guard w === existingWeb, !tornDown, !suspended else { policyHandler(.cancel); return }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            (w as? LinkContextWebView)?.steps.returning = [.backForward, .reload].contains(navigationAction.navigationType)
+        }
         // The address stops following WebKit's url from the moment a main-frame load is
         // allowed: a cross-site load that swaps processes publishes its destination as the
         // url before didStartProvisionalNavigation arrives.

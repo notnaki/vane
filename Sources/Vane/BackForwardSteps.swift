@@ -20,8 +20,11 @@ import WebKit
     /// Vane's own load (the address bar, a bookmark), which says nothing about the page it leaves.
     var ownLoad = false
     private weak var added: WKBackForwardListItem?
+    /// The load under way reloads its entry or returns to one, which keeps its document. Any
+    /// other that adds no entry put a new page in this one's place (`location.replace`).
+    var returning = false
     /// A swipe WebKit is about to take to the wrong entry, and the right one.
-    private var swipe: (wrong: WKBackForwardListItem, right: WKBackForwardListItem?)?
+    private var swipe: (wrong: WKBackForwardListItem, right: WKBackForwardListItem)?
 
     /// Where the page on screen is in `entries`. A restored list arrives without a word.
     private func position(in list: WKBackForwardList) -> Int? {
@@ -47,7 +50,7 @@ import WebKit
     }
 
     /// A click or a key reached the page.
-    func input() {
+    package func input() {
         used = true
         mark(false)
     }
@@ -70,9 +73,10 @@ import WebKit
 
     func committed(in list: WKBackForwardList) {
         defer { added = nil }
+        defer { returning = false }
         used = false; ownLoad = false
         guard let here = position(in: list) else { document = UUID(); return }
-        if entries[here].item === added { entries[here].document = UUID() }
+        if entries[here].item === added || !returning { entries[here].document = UUID() }
         document = entries[here].document
     }
 
@@ -82,10 +86,12 @@ import WebKit
         if entries.contains(where: { $0.item === item && $0.document == document }) { used = false }
     }
 
-    /// WebKit picks a swipe's entry by its own rule. True when it picked the right one.
+    /// WebKit picks a swipe's entry by its own rule. True when it picked the right one, and
+    /// when there is none: refused with nothing in its place, WebKit's url would stay on the
+    /// page it never went to.
     func swiping(to item: WKBackForwardListItem, in list: WKBackForwardList) -> Bool {
         let right = target(back: all(back: true, in: list).contains { $0 === item }, in: list)
-        if right === item { going(to: item); return true }
+        guard let right, right !== item else { going(to: item); return true }
         swipe = (item, right)
         return false
     }

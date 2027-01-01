@@ -110,6 +110,32 @@ import XCTest
         tab.back(); try await arrive("/app")
     }
 
+    /// A page put in another's place is a new document: what it does alone is not held
+    /// against the one the user clicked through.
+    func testAReplacedPageDoesNotTakeTheOthersWithIt() async throws {
+        try await open()
+        server.pages["/login"] = "<body>login</body>"
+        try click(); try await arrive("/app")
+        try click(); try await arrive("/one")
+        web.perform(NSSelectorFromString("_evaluateJavaScriptWithoutUserGesture:completionHandler:"), with: "location.replace('/login')", with: nil)
+        try await arrive("/login")
+        try await push("/provider")
+        tab.back(); try await arrive("/app")
+    }
+
+    /// Nothing behind but what a page did alone: the address stays true to the page shown.
+    func testASwipeWithNowhereToGoKeepsTheAddressTrue() async throws {
+        try await open()
+        try await push("/alone")
+        tab.back()
+        web.perform(NSSelectorFromString("_beginBackSwipeForTesting"))
+        web.perform(NSSelectorFromString("_completeBackSwipeForTesting"))
+        try await Task.sleep(for: .milliseconds(500))    // delay: nothing may happen
+        let shown = try await web.evaluateJavaScript("location.href") as? String
+        XCTAssertEqual(web.url?.absoluteString, shown)
+        XCTAssertEqual(tab.address, shown)
+    }
+
     /// WebKit picks a swipe's page by its own rule; Vane's is where it must end.
     func testASwipeFollowsTheSameRule() async throws {
         try await open()
