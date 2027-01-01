@@ -122,11 +122,12 @@ def enclosing(code, position):
 
 
 def call(code, start):
-    """A call's arguments and first trailing closure, from just after its name."""
+    """A call's arguments and first trailing closure (and its `content:`), from just after its name."""
     depth = 0
     for i in range(start, len(code)):
         depth += {"(": 1, "{": 1, ")": -1, "}": -1}.get(code[i], 0)
-        if not depth and (code[i] == "}" or code[i] == ")" and not re.match(r"\s*\{", code[i + 1:i + 200])):
+        if not depth and (code[i] == "}" and not re.match(r"\s*content\s*:\s*\{", code[i + 1:i + 200])
+                          or code[i] == ")" and not re.match(r"\s*\{", code[i + 1:i + 200])):
             return code[start:i + 1]
     return code[start:]
 
@@ -284,9 +285,11 @@ class Check:
             if not path.startswith("iOS/Vane/") or not path.endswith(".swift"):
                 continue
             code = code_only(self.read(path))
-            for m in re.finditer(r"\.(?:sheet|fullScreenCover|popover|navigationDestination)\b(?=\s*[({])|\b(?:NavigationLink|UIHostingController)\b(?=\s*[({])", code):
+            for m in re.finditer(r"(?<!case )\.(?:sheet|fullScreenCover|popover|navigationDestination)(?=\()|\bUIHostingController(?=\()|\bNavigationLink(?=\s*[({])", code):
                 shown = call(code, m.end())
-                if not re.search(r"\.motionPolicy\(\)", shown) and not re.match(r"\s*\([^{]*\bvalue:", shown):
+                # A link with a value shows what a navigationDestination declares.
+                elsewhere = m[0] == "NavigationLink" and re.match(r"\s*\((?:[^(){}]|\([^()]*\))*\bvalue:", shown)
+                if not elsewhere and not re.search(r"\.motionPolicy\(\)", shown):
                     self.fail("motion-ios", path, code.count("\n", 0, m.start()) + 1, f"{m[0]} without .motionPolicy().")
 
     def calls(self, path, line, text, rx):
