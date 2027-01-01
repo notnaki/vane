@@ -231,8 +231,12 @@ import XCTest
             <span id=files style="position:relative;display:inline-block;overflow:hidden;cursor:pointer;width:120px;height:34px"><i></i><span>Add files...</span>
               <input type=file \(says("files")) style="position:absolute;top:0;right:0;opacity:0;font-size:200px"></span>
             <span id=tick style="position:relative;display:inline-block;cursor:pointer;width:42px;height:42px"><input type=checkbox \(says("tick")) style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0"><svg width=24 height=24><rect width=24 height=24 /></svg></span>
+            <div style="height:1500px"></div>
+            <span id=below style="display:inline-block;cursor:pointer"><span style="position:absolute;top:-9999px">Choose a photo</span>
+              <span style="position:relative;display:block;width:42px;height:42px"><svg width=42 height=42></svg><input type=file \(says("below")) style="position:absolute;inset:0;width:42px;opacity:0"></span></span>
+            <div style="height:1500px"></div>
             """)
-        for (selector, word) in [("text=Add files...", "files"), ("#files", "files"), ("#tick", "tick")] {
+        for (selector, word) in [("text=Add files...", "files"), ("#files", "files"), ("#tick", "tick"), ("#below", "below")] {
             _ = try await page("document.title = ''")
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")

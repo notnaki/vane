@@ -548,9 +548,9 @@ enum PageScript {
               && (items.has(role(el)) ? name(el).startsWith(name(link)) : name(el) === name(link));
             if (pressed && control(el) === el && !sole(el, pressed) && !names(pressed)) {
               const link = meant(el), own = !instead && (words(el) || names(link) && link);
-              if (own) return center(sel, press, at, {at: own, beside: pressed});
-              // An input nobody sees is there to take the element's clicks.
-              if (instead || !unseen(pressed)) later('covered: ' + spoken(pressed, role(pressed) || 'element') + ' is in the middle of that ' + (role(el) || 'element')
+              // An input nobody sees is there to take the element's clicks. Once more, as the page has scrolled.
+              if (own || !instead && unseen(pressed)) return center(sel, press, at, own ? {at: own, beside: pressed} : {through: true});
+              if (!instead?.through) later('covered: ' + spoken(pressed, role(pressed) || 'element') + ' is in the middle of that ' + (role(el) || 'element')
                 + ', so the click would press it; name it instead if it is the one you mean, or click a point: `click SEL X Y`');
             }
             if (pressed && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
