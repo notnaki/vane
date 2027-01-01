@@ -901,25 +901,30 @@ enum CLI {
         throw Failure.refused("\(file) isn't the skill Vane wrote, or its description was changed; move it out of the way first")
     }
 
-    /// Where `path` really is, through any links; of one that isn't there yet, as much as there is.
-    private static func real(_ path: String) -> String {
+    /// Where `path` leads, through any links, also when nothing is there yet.
+    private static func real(_ path: String, links: Int = 0) -> String {
         if let found = realpath(path, nil) { defer { free(found) }; return String(cString: found) }
-        let path = path as NSString
-        return path.length < 2 ? path as String : real(path.deletingLastPathComponent) + "/" + path.lastPathComponent
+        let parent = (path as NSString).deletingLastPathComponent
+        guard path.count > 1, !parent.isEmpty, links < 32 else { return path }
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
+            return real(target.hasPrefix("/") ? target : parent + "/" + target, links: links + 1)
+        }
+        return real(parent, links: links) + "/" + (path as NSString).lastPathComponent
     }
 
     /// `vane install`: the command and the skill at once, with nothing written when either is refused. Settings' Install button runs it too.
     /// With `only`, exactly those agents have Vane's skill afterwards; without, those who had it, or at first those who are here.
     static func install(home: String, only: [String]? = nil, me: String? = me) throws -> [String] {
         func folder(_ target: String) -> String { "\(home)/\(skillFolder(target) ?? "")" }
+        func file(_ target: String) -> String { folder(target) + "/SKILL.md" }
         let had = installed(home: home, me: me).agents
         let chosen = only ?? (had.isEmpty ? found(home: home) : had), dropped = targets.filter { !chosen.contains($0) }
         for target in chosen { try refuseAnotherSkill(folder(target)) }
-        if only != nil, let one = chosen.first, let other = dropped.first, real(folder(one)) == real(folder(other)) {
-            throw Failure.refused("\(folder(one)) and \(folder(other)) are the same folder on this Mac, so these agents get the skill together or not at all")
+        if only != nil, let one = chosen.first, let other = dropped.first, real(file(one)) == real(file(other)) {
+            throw Failure.refused("\(file(one)) and \(file(other)) lead to the same place on this Mac, so these agents get the skill together or not at all")
         }
         var done = try [installCLI(home: home, me: me)] + chosen.map { try installSkill(target: $0, project: false, home: home, cwd: home) }
-        for file in dropped.map({ folder($0) + "/SKILL.md" }) where (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) == true {
+        for file in dropped.map({ file($0) }) where (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) == true {
             try FileManager.default.removeItem(atPath: file)
             rmdir((file as NSString).deletingLastPathComponent)  // only when nothing else is in it
             done.append("removed " + file)

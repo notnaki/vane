@@ -17,28 +17,33 @@ import XCTest
             }
             return (disk, nil)
         }
+        func shows(_ choice: AgentToolsChoice) -> [String] { [choice.button ?? "✓ Installed", choice.summary] }
         let choice = AgentToolsChoice()
         await choice.look()
         XCTAssertEqual(asked, [nil], "looking installs nothing")
-        XCTAssertEqual([choice.button, choice.summary], ["Install", "Every agent"], "one click is enough")
+        XCTAssertEqual(shows(choice), ["Install", "Every agent"], "one click is enough")
         await choice.install()
-        XCTAssertNil(choice.button)
+        XCTAssertEqual(shows(choice), ["✓ Installed", "Every agent"])
 
-        choice.ticked = [.others]
-        XCTAssertEqual([choice.button, choice.summary], ["Update", "Codex and others"])
-        choice.ticked = [.claudeCode, .others]
-        XCTAssertNil(choice.button, "ticked again, there is nothing to do")
-        choice.ticked = []
-        XCTAssertEqual([choice.button, choice.summary], ["Update", "No agents"])
+        choice.toggle(.claudeCode)
+        XCTAssertEqual(shows(choice), ["Update", "Codex and others"])
+        choice.toggle(.claudeCode)
+        XCTAssertEqual(shows(choice), ["✓ Installed", "Every agent"], "ticked again, there is nothing to do")
+        choice.toggle(.claudeCode); choice.toggle(.others)
+        XCTAssertEqual(shows(choice), ["Update", "No agents"])
 
-        choice.ticked = [.claudeCode]
+        choice.toggle(.claudeCode)
         refusal = "another skill is there"
         await choice.install()
         XCTAssertEqual(choice.problem?.contains("another skill is there"), true)
-        XCTAssertEqual([choice.button, choice.summary], ["Update", "Claude Code"], "the ticks stay for another try")
+        XCTAssertEqual(shows(choice), ["Update", "Claude Code"], "the ticks stay for another try")
+        choice.toggle(.others)
+        XCTAssertEqual(shows(choice), ["✓ Installed", "Every agent"])
+        XCTAssertNil(choice.problem, "it was about other ticks")
+        choice.toggle(.others)
         refusal = nil
         await choice.install()
-        XCTAssertNil(choice.button)
+        XCTAssertEqual(shows(choice), ["✓ Installed", "Claude Code"])
         XCTAssertNil(choice.problem)
         XCTAssertEqual(asked, [nil, [.claudeCode, .others], [.claudeCode], [.claudeCode]])
 
@@ -46,6 +51,24 @@ import XCTest
         disk.state = .outdated
         let later = AgentToolsChoice()
         await later.look()
-        XCTAssertEqual([later.button, later.summary], ["Update", "Claude Code"])
+        XCTAssertEqual(shows(later), ["Update", "Claude Code"])
+    }
+
+    func testALateLookLeavesTheTicksAlone() async {
+        let was = ControlHooks.agentTools; defer { ControlHooks.agentTools = was }
+        var answers: [CheckedContinuation<Void, Never>] = []
+        ControlHooks.agentTools = { _ in
+            await withCheckedContinuation { answers.append($0) }
+            return (Tools(state: .missing, agents: [.claudeCode, .others]), nil)
+        }
+        let choice = AgentToolsChoice()
+        let first = Task { await choice.look() }, second = Task { await choice.look() }
+        while answers.count < 2 { await Task.yield() }
+        answers[0].resume()
+        while !choice.looked { await Task.yield() }
+        choice.toggle(.others)
+        answers[1].resume()
+        await first.value; await second.value
+        XCTAssertEqual(choice.ticked, [.claudeCode])
     }
 }

@@ -186,43 +186,40 @@ final class ControlMistakeTests: XCTestCase {
         XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general")
     }
 
-    /// Where one agent's skill folder is a link to the other's, taking it from one takes it from both.
-    func testInstallForOneAgentIsRefusedWhereTheFoldersAreOne() throws {
-        let files = FileManager.default, home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
+    /// Where one agent's skill is a link to the other's, taking it from one takes it from both: linked
+    /// by the skills folder, Vane's own in it, or only the file, whether or not what it leads to is there yet.
+    func testInstallForOneAgentIsRefusedWhereTheSkillsAreOne() throws {
+        let files = FileManager.default, me = "/Applications/Vane.app/Contents/Helpers/vane"
+        for (link, target) in [("skills", "../.agents/skills"), ("skills/vane", "../../.agents/skills/vane"),
+                               ("skills/vane/SKILL.md", "../../../.agents/skills/vane/SKILL.md")] {
+            let home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString, general = home + "/.agents/skills/vane/SKILL.md"
+            defer { try? files.removeItem(atPath: home) }
+            try files.createDirectory(atPath: ((home + "/.claude/" + link) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try files.createSymbolicLink(atPath: home + "/.claude/" + link, withDestinationPath: target)
+            func refused(_ only: [String], line: UInt = #line) {
+                XCTAssertThrowsError(try CLI.install(home: home, only: only, me: me), link, line: line) {
+                    guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\(link): \($0)", line: line) }
+                    XCTAssertTrue(message.contains("lead to the same place"), message, line: line)
+                }
+            }
+            refused(["claude-code"])
+            XCTAssertFalse(files.fileExists(atPath: home + "/.local") || files.fileExists(atPath: general), "\(link): all of it or none")
+            _ = try CLI.install(home: home, me: me)
+            XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code", link)
+            refused(["claude-code"]); refused(["general"])
+            XCTAssertEqual(try String(contentsOfFile: general, encoding: .utf8), Skill.text, link)
+            _ = try CLI.install(home: home, only: [], me: me)
+            XCTAssertFalse(files.fileExists(atPath: general), link)
+            refused(["claude-code"])
+            _ = try CLI.install(home: home, only: ["general", "claude-code"], me: me)
+            XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code", "\(link): and back again")
+        }
+        // A link that leads to itself is an error, not a hang.
+        let home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
         defer { try? files.removeItem(atPath: home) }
         try files.createDirectory(atPath: home + "/.claude", withIntermediateDirectories: true)
-        try files.createDirectory(atPath: home + "/.agents/skills", withIntermediateDirectories: true)
-        try files.createSymbolicLink(atPath: home + "/.claude/skills", withDestinationPath: "../.agents/skills")
-        try foldersAreOne(home)
-
-        // The same with only Vane's own folder linked, as skill managers do.
-        try files.removeItem(atPath: home + "/.claude/skills")
-        try files.createDirectory(atPath: home + "/.claude/skills", withIntermediateDirectories: true)
-        try files.createDirectory(atPath: home + "/.agents/skills/vane", withIntermediateDirectories: true)
-        try files.createSymbolicLink(atPath: home + "/.claude/skills/vane", withDestinationPath: "../../.agents/skills/vane")
-        try foldersAreOne(home)
-    }
-    private func foldersAreOne(_ home: String) throws {
-        let files = FileManager.default
-        try? files.removeItem(atPath: home + "/.local")
-        let me = "/Applications/Vane.app/Contents/Helpers/vane", general = home + "/.agents/skills/vane/SKILL.md"
-        func refused(_ only: [String]) {
-            XCTAssertThrowsError(try CLI.install(home: home, only: only, me: me)) {
-                guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }
-                XCTAssertTrue(message.contains("same folder"), message)
-            }
-        }
-        refused(["claude-code"])
-        XCTAssertFalse(files.fileExists(atPath: home + "/.local"), "all of it or none")
-        _ = try CLI.install(home: home, me: me)
-        XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code")
-        refused(["claude-code"]); refused(["general"])
-        XCTAssertEqual(try String(contentsOfFile: general, encoding: .utf8), Skill.text)
-        _ = try CLI.install(home: home, only: [], me: me)
-        XCTAssertFalse(files.fileExists(atPath: general))
-        _ = try CLI.install(home: home, only: ["general", "claude-code"], me: me)
-        XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code", "and back again")
-        _ = try CLI.install(home: home, only: [], me: me)
+        try files.createSymbolicLink(atPath: home + "/.claude/skills", withDestinationPath: "skills")
+        XCTAssertThrowsError(try CLI.install(home: home, only: ["claude-code"], me: me))
     }
 
     func testTheAgentsToInstallForAreNamed() throws {

@@ -56,10 +56,10 @@ struct AgentToolsRow: View {
             }
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .contentShape(.rect)
-            .onTapGesture { choice.ticked.formSymmetricDifference([agent]) }
+            .onTapGesture { choice.toggle(agent) }
             .accessibilityHidden(true)
             Toggle(name, isOn: Binding(get: { choice.ticked.contains(agent) },
-                                       set: { _ in choice.ticked.formSymmetricDifference([agent]) }))
+                                       set: { _ in choice.toggle(agent) }))
                 .labelsHidden().toggleStyle(.checkbox).accessibilityHint(detail ?? "")
         }
         .padding(.leading, Look.cardInset + Look.iconTile + Look.inset).padding(.trailing, Look.cardInset)
@@ -74,7 +74,7 @@ struct AgentToolsRow: View {
     typealias Agent = ControlHooks.AgentTools.Agent
     /// Nil until Vane has looked; the button waits for that, so it never changes its word at once.
     private(set) var tools: ControlHooks.AgentTools?
-    var ticked: Set<Agent> = []
+    private(set) var ticked: Set<Agent> = []
     var expanded = false
     private(set) var looked = false
     private(set) var working = false
@@ -99,10 +99,16 @@ struct AgentToolsRow: View {
     func look() async {
         guard !looked else { return }
         let found = await ControlHooks.agentTools(nil)
+        guard !looked else { return }  // the row came back meanwhile and looked again
         tools = found.tools
         ticked = found.tools?.agents ?? Set(Agent.allCases)
         problem = found.error.map { "Couldn’t check whether they are installed: \($0)" }
         looked = true
+    }
+
+    /// What went wrong was about the ticks as they were.
+    func toggle(_ agent: Agent) {
+        Motion.animate(Look.quick) { ticked.formSymmetricDifference([agent]); problem = nil }
     }
 
     /// Exactly the ticked agents have the skill afterwards, or the row says why not.
