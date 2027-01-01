@@ -410,10 +410,32 @@ enum PageScript {
             const field = typed.has(role(inner)) && (inner.matches('textarea, input:not([type=range])') || editable(inner));
             return field ? null : inner;
           };
-          // Whether `el` is more than `inner`, as a row is than its button, and a menu item not than its link.
-          const more = (el, inner) => clean(textBut(el, [inner])) || labelled(el) && labelled(el) !== name(inner)
-            || [...el.querySelectorAll('a[href], button, input, select, textarea, img, canvas, video, [role=button], [role=link]')].some(other => !holds(inner, other));
+          // Whether `inner` is all there is to `el`, as a link is to its menu item: the same words, and
+          // no picture, icon or name besides. A wrong yes may press Delete, so any doubt is a no.
+          const sole = (el, inner) => {
+            const said = name(inner);
+            if (!said || name(el) !== said || (titled(el) || said) !== said || el.shadowRoot
+              || clean(textBut(el, [inner])) || !clean(textBut(inner, []))) return false;
+            for (let at = inner; at !== el;) {
+              at = at.assignedSlot || parent(at);
+              if (/url\(/.test(getComputedStyle(at).backgroundImage)) return false;
+            }
+            return ![...el.querySelectorAll('*')].some(other => {
+              if (holds(inner, other) || holds(other, inner) || !shown(other)) return false;
+              const b = other.getBoundingClientRect();
+              return b.width && b.height;
+            });
+          };
+          // The link or button of an item that gives the item its words, and not one of an item in it.
           const items = new Set(['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'treeitem', 'listitem']);
+          const meant = el => {
+            const said = items.has(role(el)) && name(el);
+            return said && [...el.querySelectorAll('a[href], button, [role=button], [role=link]')].find(inner => {
+              let item = parent(inner);
+              while (item !== el && !items.has(role(item))) item = parent(item);
+              return item === el && shown(inner) && name(inner) && said.includes(name(inner));
+            });
+          };
           // A drop-down whose native menu a click there would open.
           const menu = (x, y) => { const hit = under(x, y); return hit?.localName === 'select' && !hit.multiple && !(hit.size > 1) && !hit.disabled; };
           // Whether a click on `other`, which lies over `el`, is what a person's click on `el` is too:
@@ -448,10 +470,7 @@ enum PageScript {
           const center = (sel, press, at) => {
             const framed = el => el?.localName === 'iframe' || el?.localName === 'frame';
             if (!sel) return {doc, line: onView({left: at.x, top: at.y, width: 0, height: 0}), name: '', frame: framed(document.elementFromPoint(at.x, at.y)), menu: menu(at.x, at.y)};
-            const el = find(sel);
-            // An item that is only a link or a button is pressed there: round it may be nothing at all.
-            const only = press && !at && items.has(role(el)) && control(el) === el && el.querySelector('a[href], button, [role=button], [role=link]');
-            const target = drawn(only && shown(only) && only.getBoundingClientRect().width && !more(el, only) ? only : el) || fail('that element has no size on screen');
+            const el = find(sel), target = drawn(el) || fail('that element has no size on screen');
             const text = target instanceof Range;
             let near = text ? target.startContainer.parentElement || target.startContainer.getRootNode().host : target;
             while (text && contents(near)) near = near.parentElement || near.getRootNode().host;
@@ -498,7 +517,7 @@ enum PageScript {
             }
             const pressed = press && !top && !at ? part(el, line.left + line.width / 2, line.top + line.height / 2) : null;
             let beside = false;
-            if (pressed && control(el) === el && more(el, pressed)) {
+            if (pressed && control(el) === el && !sole(el, pressed)) {
               const parts = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02];
               for (const [x, y] of parts.flatMap(y => parts.map(x => [b.left + b.width * x, b.top + b.height * y]))) {
                 if (!holds(el, under(x, y)) || part(el, x, y)) continue;
@@ -507,11 +526,12 @@ enum PageScript {
                 break;
               }
             }
+            if (pressed && !beside && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
             const made = {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
                           line: onView(line), name: called(el) || (text ? '' : called(target)), frame: framed(el)};
             made.menu = menu(made.x, made.y);
-            const took = top || pressed;
-            if (took) made.over = (beside ? 'went beside ' : 'landed on ') + spoken(took, role(took) || 'element') + (top ? ', which lies over that element' : ', which is in that element');
+            const missed = press && !at && !top && !pressed && meant(el), took = top || pressed || missed;
+            if (took) made.over = (beside || missed ? 'went beside ' : 'landed on ') + spoken(took, role(took) || 'element') + (top ? ', which lies over that element' : ', which is in that element');
             return made;
           };
           // A box on the web view, short of page zoom: a pinched page is larger there, and panned.

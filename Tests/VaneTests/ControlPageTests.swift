@@ -264,24 +264,59 @@ import XCTest
         XCTAssertEqual(title, "sent")
     }
 
-    /// A menu item or an option that is nothing but the link or button in it is pressed there, not in its margin.
-    func testAClickOnAnItemPressesTheLinkItIsMadeOf() async throws {
+    /// A menu item or an option that is nothing but the link or button in its middle is pressed there.
+    /// Anywhere else the item itself is clicked, and the answer names the link it went beside.
+    func testAClickOnAnItemPressesTheLinkItIsMadeOfOrSaysItDidNot() async throws {
         func says(_ word: String) -> String { "onclick=\"event.preventDefault(); document.title='\(word)'\"" }
         try await open("""
-            <ul role=menu><li role=menuitem id=mi style="padding:8px 16px"><a href="/settings" \(says("settings"))>Settings</a></li></ul>
-            <ul><li id=nav style="cursor:pointer;padding:10px"><a href="/home" \(says("home"))>Home</a></li></ul>
-            <div role=listbox><div role=option id=opt style="padding:6px"><button \(says("picked"))>Pick me</button></div></div>
-            <ul role=menu style="width:120px"><li role=menuitem id=mid style="padding:8px"><a href="/help" \(says("help")) style="display:block">Help</a></li></ul>
-            <ul role=menu><li role=menuitem id=count style="padding:8px;text-align:center"><a href="/inbox" \(says("inbox"))>Inbox</a> <span>3</span></li></ul>
-            <div role=listbox><div role=option id=photo onclick="document.title='photo'" style="width:200px"><img alt="" style="width:200px;height:60px"><button aria-label=Like onclick="event.stopPropagation(); document.title='liked'" style="width:20px;height:20px"></button></div></div>
-            <div role=menu><div role=menuitemcheckbox aria-checked=false id=ms style="padding:8px"><button aria-label="Show hidden" \(says("hidden")) style="width:40px;height:20px"></button></div></div>
+            <ul role=menu style="width:120px;text-align:center"><li role=menuitem id=mi style="padding:8px 16px"><a href="/settings" \(says("settings"))>Settings</a></li></ul>
+            <ul style="width:120px;text-align:center"><li id=nav style="cursor:pointer;padding:10px"><a href="/home" \(says("home"))>Home</a></li></ul>
+            <div role=listbox style="width:120px;text-align:center"><div role=option id=opt style="padding:6px"><input type=hidden><button \(says("picked"))>Pick me</button></div></div>
+            <ul role=tree style="width:120px"><li role=treeitem aria-expanded=false id=docs style="padding:6px"><a href="/docs" \(says("docs")) style="display:block">Docs</a><ul role=group hidden><li role=treeitem><a href="/a">A</a></li></ul></li></ul>
+            <script>customElements.define('x-o', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = '<div role=option aria-label=Slotted style="width:80px;padding:8px"><slot></slot></div>' } })</script>
+            <x-o><button \(says("slotted")) style="width:80px">Slotted</button></x-o>
+            <ul role=menu><li role=menuitem id=wide style="padding:8px"><a href="/help" \(says("help"))>Help</a></li></ul>
+            <ul role=menu><li role=menuitem id=count style="padding:8px"><a href="/inbox" \(says("inbox"))>Inbox</a> <span>3</span></li></ul>
+            <div role=tablist><div role=tab id=tab style="width:300px" onclick="document.title='tab'">Inbox <button aria-label="Close tab" \(says("closed"))>×</button></div></div>
+            <ul role=menu style="width:120px"><li role=menuitem id=off style="padding:8px"><button disabled style="width:100%">Delete</button></li></ul>
             """)
-        for (selector, word) in [("#mi", "settings"), ("#nav", "home"), ("#opt", "picked"), ("#mid", "help"), ("#ms", "hidden"), ("#photo", "photo"), ("role=menuitem[name=Settings]", "settings")] {
+        for (selector, word) in [("#mi", "settings"), ("#nav", "home"), ("#opt", "picked"), ("#docs", "docs"), ("role=menuitem[name=Settings]", "settings"), ("role=option[name=Slotted]", "slotted")] {
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
         }
-        contains(try await run("click", ["selector": "#count"]), #"link "Inbox", which is in that element"#)
+        for (selector, link) in [("#wide", "Help"), ("#count", "Inbox")] {
+            contains(try await run("click", ["selector": selector]), "the click went beside link \"\(link)\", which is in that element")
+        }
+        let tab = try await run("click", ["selector": "#tab"])
+        XCTAssertFalse(tab.contains("went beside"), "a tab is not its close button:\n" + tab)
+        let title = try await page("document.title")
+        XCTAssertEqual(title, "tab")
+        contains(try await refusal("click", ["selector": "#off"]).message, "that button is disabled")
+    }
+
+    /// What has a picture, an icon or a name of its own is more than the button in it, which may delete it.
+    func testAClickOnAPictureNeverPressesTheButtonInIt() async throws {
+        let corner = "position:absolute;top:0;right:0;width:20px;height:20px", middle = "position:absolute;top:30px;left:80px;width:40px;height:40px"
+        let tile = "position:relative;width:200px;height:100px;cursor:pointer;list-style:none", press = "onclick=\"event.stopPropagation(); document.title='pressed'\""
+        let svg = "<svg width=60 height=60><rect width=60 height=60 /></svg>", photo = "background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"
+        try await open("<script>customElements.define('x-l', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = 'Ada' } })</script>"
+            + [corner, middle].enumerated().map { i, at in """
+                <li id=photo\(i) style="\(tile);\(photo)"><button aria-label="Delete photo" \(press) style="\(at)">×</button></li>
+                <li id=named\(i) style="\(tile);\(photo)"><button \(press) style="\(at)">Delete</button></li>
+                <div role=option id=smile\(i) title=Smile style="\(tile)">\(svg)<button aria-label=Remove \(press) style="\(at)"></button></div>
+                <div role=tab id=inbox\(i) title=Inbox style="\(tile)"><button \(press) style="\(at)">×</button></div>
+                <div role=option id=ada\(i) style="\(tile)"><x-l></x-l><button \(press) style="\(at)">Remove</button></div>
+                <div role=row tabindex=0 id=row\(i) style="\(tile)">\(svg)<button \(press) style="\(at)">Delete</button></div>
+                """ }.joined())
+        for name in ["photo", "named", "smile", "inbox", "ada", "row"] {
+            for i in [0, 1] {
+                _ = try await run("click", ["selector": "#\(name)\(i)"])
+                let title = try await page("document.title")
+                XCTAssertNotEqual(title, "pressed", "#\(name)\(i)")
+                _ = try await page("document.title = ''")
+            }
+        }
     }
 
     /// Nor does a click on a row move a slider in it, or open a drop-down's menu, which would hold
