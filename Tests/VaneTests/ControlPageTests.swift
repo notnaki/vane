@@ -227,6 +227,22 @@ import XCTest
     /// What only belongs to the element named, or stands in for it, is what a person's click hits too.
     func testAClickGoesThroughToWhatStandsInForTheElement() async throws {
         func says(_ word: String) -> String { "onclick=\"event.preventDefault(); document.title='\(word)'\"" }
+        try await open("""
+            <span id=files style="position:relative;display:inline-block;overflow:hidden;cursor:pointer;width:120px;height:34px"><i></i><span>Add files...</span>
+              <input type=file \(says("files")) style="position:absolute;top:0;right:0;opacity:0;font-size:200px"></span>
+            <span id=tick style="position:relative;display:inline-block;cursor:pointer;width:42px;height:42px"><input type=checkbox \(says("tick")) style="position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0"><svg width=24 height=24><rect width=24 height=24 /></svg></span>
+            """)
+        for (selector, word) in [("text=Add files...", "files"), ("#files", "files"), ("#tick", "tick")] {
+            _ = try await page("document.title = ''")
+            _ = try await run("click", ["selector": selector])
+            let title = try await page("document.title")
+            XCTAssertEqual(title, word, selector)
+        }
+    }
+
+    /// The same for what isn't in the element but lies over it.
+    func testAClickGoesThroughToWhatLiesOverTheElement() async throws {
+        func says(_ word: String) -> String { "onclick=\"event.preventDefault(); document.title='\(word)'\"" }
         let all = "position:absolute;inset:0;\(Self.size)"
         try await open(stacked("<button id=choose style='\(Self.size)'>Choose photo</button>", "<input type=file \(says("file")) style='\(all);opacity:0'>")
             + stacked("<p id=mug style='margin:0'>Blue mug</p>", "<a href='#m' \(says("beside")) aria-label=Open style='\(all)'></a>")
@@ -245,7 +261,7 @@ import XCTest
         XCTAssertFalse(field.contains("landed on"), "a label's own field is where its click goes:\n" + field)
     }
 
-    /// A row, a folder or a card is clicked beside the buttons in it; what only holds one presses it, and says so.
+    /// A row, a folder or a card is clicked on its own words, not on the buttons in it; what only holds one presses it, and says so.
     func testAClickOnARowDoesNotPressWhatIsInIt() async throws {
         try await open("""
             <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">Mug
@@ -254,10 +270,14 @@ import XCTest
               <span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">Pick this one</span>
               <span onclick="event.stopPropagation(); document.title='deleted'" style="width:60px">×</span><span style="width:40px">Mug</span>
               <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
+            <div role=row tabindex=0 id=parked onclick="document.title='parked'" style="display:flex;width:300px;height:40px">
+              <span style="position:absolute;left:-999em">Pick this one</span><i id=bin style="font-family:'Material Icons';width:60px">delete</i><span style="width:40px">Mug</span>
+              <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Edit</button></div>
+            <script>bin.addEventListener('click', e => { e.stopPropagation(); document.title = 'deleted' })</script>
             <ul role=tree><li role=treeitem id=src onclick="document.title='src'"><span>src</span><ul>\(String(repeating: "<li role=treeitem onclick=\"event.stopPropagation(); document.title='file'\">file</li>", count: 8))</ul></li></ul>
             <div id=holder style="width:200px;height:40px"><button onclick="document.title='sent'" style="width:200px;height:40px">Send</button></div>
             """)
-        for (selector, word) in [("#row", "row"), ("#spoken", "spoken"), ("#src", "src")] {
+        for (selector, word) in [("#row", "row"), ("#spoken", "spoken"), ("#parked", "parked"), ("#src", "src")] {
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)

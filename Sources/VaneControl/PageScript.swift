@@ -411,16 +411,17 @@ enum PageScript {
             return field || el.shadowRoot && inner.getRootNode() === el.shadowRoot && inner.querySelector('slot:not([name])') ? null : inner;
           };
           // The first words of `el` that are in no control in it and not only for a screen reader. Not a
-          // sign: a × closes things.
+          // sign, or an icon font's name for one: a × closes things.
           const words = el => {
             const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
             for (let node; node = texts.nextNode();) {
               const around = node.parentElement, owner = /[\p{L}\p{N}]/u.test(node.data) && shown(around) && control(around);
-              if (owner === false || owner && owner !== el && holds(el, owner)) continue;
+              if (owner === false || owner && owner !== el && holds(el, owner) || /icon|symbol/i.test(getComputedStyle(around).fontFamily)) continue;
               const range = document.createRange();
               range.selectNodeContents(node);
               const b = range.getClientRects()[0], hit = b && under(b.left + b.width / 2, b.top + b.height / 2);
-              if (b?.width && (!hit || holds(around, hit))) return range;   // no hit: out of view
+              // Nothing there is out of view, and not to be had at all when it is left of the page or above it.
+              if (b?.width && (hit ? holds(around, hit) : b.right + scrollX > 0 && b.bottom + scrollY > 0)) return range;
             }
             return null;
           };
@@ -458,13 +459,14 @@ enum PageScript {
           };
           // A drop-down whose native menu a click there would open.
           const menu = (x, y) => { const hit = under(x, y); return hit?.localName === 'select' && !hit.multiple && !(hit.size > 1) && !hit.disabled; };
+          const unseen = el => el.localName === 'input' && !el.checkVisibility({opacityProperty: true});
           // Whether a click on `other`, which lies over `el`, is what a person's click on `el` is too:
           // its label's field or its field's label, a file input nobody sees over its button, another
           // link to the same place, a link over mere text, as a card has, something drawn with no name.
           const standsIn = (other, el) => {
             const mine = control(el);
             return other === mine || holds(other, el) || holds(el, other) || mine && (boxOf(mine) === other || boxOf(other) === mine)
-              || other.localName === 'input' && !other.checkVisibility({opacityProperty: true}) || mine?.href && mine.href === other.href
+              || unseen(other) || mine?.href && mine.href === other.href
               || (!mine || holds(mine, other)) && other.localName === 'a' || !interactive.has(role(other)) && !name(other);
           };
           // What a click at a point in `el` would hit instead of it.
@@ -546,7 +548,8 @@ enum PageScript {
             if (pressed && control(el) === el && !sole(el, pressed) && !names(pressed)) {
               const link = meant(el), own = !instead && (words(el) || names(link) && link);
               if (own) return center(sel, press, at, {at: own, beside: pressed});
-              later('covered: ' + spoken(pressed, role(pressed) || 'element') + ' is in the middle of that ' + (role(el) || 'element')
+              // An input nobody sees is there to take the element's clicks.
+              if (instead || !unseen(pressed)) later('covered: ' + spoken(pressed, role(pressed) || 'element') + ' is in the middle of that ' + (role(el) || 'element')
                 + ', so the click would press it; name it instead if it is the one you mean, or click a point: `click SEL X Y`');
             }
             if (pressed && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
