@@ -402,23 +402,33 @@ enum PageScript {
             for (let deeper; hit?.shadowRoot && (deeper = hit.shadowRoot.elementFromPoint(x, y)) && deeper !== hit;) hit = deeper;
             return hit;
           };
-          // A control inside `el` that a click at the point would press. Not a text field: that is
-          // what a click on the box round one is for.
+          // A control inside `el` that a click at the point would press, a plain element the page listens
+          // on too, as a tab's × often is. Not a text field: that is what a click on the box round one is
+          // for. Nor a component's own button that shows the component's words.
           const part = (el, x, y) => {
-            const inner = holds(el, under(x, y)) && control(under(x, y));
-            if (!inner || inner === el || inner === boxOf(el) || !holds(el, inner)) return null;
+            const hit = under(x, y);
+            if (!hit || hit === el || !holds(el, hit)) return null;
+            let inner = control(hit);
+            if (!inner || inner === el || !holds(el, inner)) {
+              inner = hit;
+              while (inner !== el && !clickable(inner)) inner = inner.assignedSlot || parent(inner);
+            }
+            if (inner === el || inner === boxOf(el)) return null;
             const field = typed.has(role(inner)) && (inner.matches('textarea, input:not([type=range])') || editable(inner));
-            return field ? null : inner;
+            return field || el.shadowRoot && inner.getRootNode() === el.shadowRoot && inner.querySelector('slot:not([name])') ? null : inner;
           };
           // Whether `inner` is all there is to `el`, as a link is to its menu item: the same words, and
           // no picture, icon or name besides. A wrong yes may press Delete, so any doubt is a no.
           const sole = (el, inner) => {
             const said = name(inner);
-            if (!said || name(el) !== said || (titled(el) || said) !== said || el.shadowRoot
-              || clean(textBut(el, [inner])) || !clean(textBut(inner, []))) return false;
+            if (!said || name(el) !== said || el.shadowRoot || clean(textBut(el, [inner])) || !clean(textBut(inner, []))) return false;
             for (let at = inner; at !== el;) {
               at = at.assignedSlot || parent(at);
-              if (/url\(/.test(getComputedStyle(at).backgroundImage)) return false;
+              if ((titled(at) || said) !== said || /url\(/.test(getComputedStyle(at).backgroundImage)) return false;
+              for (const pseudo of ['::before', '::after']) {
+                const drawing = getComputedStyle(at, pseudo);
+                if (/url\(/.test(drawing.backgroundImage) || !/^(none|normal|"\s*")?$/.test(drawing.content)) return false;
+              }
             }
             return ![...el.querySelectorAll('*')].some(other => {
               if (holds(inner, other) || holds(other, inner) || !shown(other)) return false;
@@ -426,15 +436,18 @@ enum PageScript {
               return b.width && b.height;
             });
           };
-          // The link or button of an item that gives the item its words, and not one of an item in it.
+          // The link of an item, or the one of several, or the button, that gives the item its words.
+          // Not one of an item in it.
           const items = new Set(['menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'tab', 'treeitem', 'listitem']);
           const meant = el => {
-            const said = items.has(role(el)) && name(el);
-            return said && [...el.querySelectorAll('a[href], button, [role=button], [role=link]')].find(inner => {
+            if (!items.has(role(el))) return null;
+            const own = [...el.querySelectorAll('a[href], button, [role=button], [role=link]')].filter(inner => {
               let item = parent(inner);
               while (item !== el && !items.has(role(item))) item = parent(item);
-              return item === el && shown(inner) && name(inner) && said.includes(name(inner));
+              return item === el && shown(inner);
             });
+            const links = own.filter(inner => role(inner) === 'link'), words = name(el) + ' ' + squash(el.innerText || '');
+            return links.length === 1 ? links[0] : own.find(inner => name(inner) && words.includes(name(inner)));
           };
           // A drop-down whose native menu a click there would open.
           const menu = (x, y) => { const hit = under(x, y); return hit?.localName === 'select' && !hit.multiple && !(hit.size > 1) && !hit.disabled; };
@@ -518,13 +531,11 @@ enum PageScript {
             const pressed = press && !top && !at ? part(el, line.left + line.width / 2, line.top + line.height / 2) : null;
             let beside = false;
             if (pressed && control(el) === el && !sole(el, pressed)) {
+              // Its own bare ground first: a × may be a listener nobody can tell from here.
               const parts = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02];
-              for (const [x, y] of parts.flatMap(y => parts.map(x => [b.left + b.width * x, b.top + b.height * y]))) {
-                if (!holds(el, under(x, y)) || part(el, x, y)) continue;
-                line = {left: x, top: y, width: 0, height: 0};
-                beside = true;
-                break;
-              }
+              const points = parts.flatMap(y => parts.map(x => [b.left + b.width * x, b.top + b.height * y]));
+              const free = points.find(p => under(...p) === el) || points.find(p => holds(el, under(...p)) && !part(el, ...p));
+              if (free) { line = {left: free[0], top: free[1], width: 0, height: 0}; beside = true; }
             }
             if (pressed && !beside && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
             const made = {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),

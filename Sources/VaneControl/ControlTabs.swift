@@ -69,6 +69,7 @@ import vane
         while waiting[tab]?.first != turn {
             do { try await Task.sleep(for: .milliseconds(10)) } catch { leave(tab, turn); throw error }
         }
+        if Task.isCancelled { leave(tab, turn); throw CancellationError() }   // stopped as its turn came up
         return turn
     }
 

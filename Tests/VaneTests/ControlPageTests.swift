@@ -277,6 +277,8 @@ import XCTest
             <x-o><button \(says("slotted")) style="width:80px">Slotted</button></x-o>
             <ul role=menu><li role=menuitem id=wide style="padding:8px"><a href="/help" \(says("help"))>Help</a></li></ul>
             <ul role=menu><li role=menuitem id=count style="padding:8px"><a href="/inbox" \(says("inbox"))>Inbox</a> <span>3</span></li></ul>
+            <ul role=menu><li role=menuitem id=other style="padding:8px"><a href="/inbox" aria-label="Go to inbox" \(says("inbox"))>Inbox</a></li></ul>
+            <ul role=menu><li role=menuitem id=long style="padding:8px;height:60px">\(String(repeating: "Long words. ", count: 14))<a href="/more" \(says("more"))>More</a> <a href="/less" \(says("less"))>Less</a></li></ul>
             <div role=tablist><div role=tab id=tab style="width:300px" onclick="document.title='tab'">Inbox <button aria-label="Close tab" \(says("closed"))>×</button></div></div>
             <ul role=menu style="width:120px"><li role=menuitem id=off style="padding:8px"><button disabled style="width:100%">Delete</button></li></ul>
             """)
@@ -285,7 +287,7 @@ import XCTest
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
         }
-        for (selector, link) in [("#wide", "Help"), ("#count", "Inbox")] {
+        for (selector, link) in [("#wide", "Help"), ("#count", "Inbox"), ("#other", "Go to inbox"), ("#long", "More")] {
             contains(try await run("click", ["selector": selector]), "the click went beside link \"\(link)\", which is in that element")
         }
         let tab = try await run("click", ["selector": "#tab"])
@@ -295,21 +297,57 @@ import XCTest
         contains(try await refusal("click", ["selector": "#off"]).message, "that button is disabled")
     }
 
+    /// A tab's × is often a plain element with a listener: a click that makes way for the tab's link stays off it.
+    func testAClickOnATabNeverClosesIt() async throws {
+        for (label, cursor) in [("Nunc tincidunt", "pointer"), ("Tab 2", "pointer"), ("Nunc tincidunt", "default"), ("Tab 2", "default")] {
+            try await open("""
+                <ul role=tablist style="list-style:none;display:flex;padding:0"><li role=tab id=t style="padding:4px 2px"><a href="#one" role=presentation onclick="document.title='link'">\(label)</a>
+                <span id=x role=presentation style="display:inline-block;width:16px;height:16px;overflow:hidden;cursor:\(cursor)">Remove Tab</span></li></ul>
+                <script>document.title = ''; document.getElementById('x').addEventListener('click', () => document.title = 'closed')</script>
+                """)
+            let text = try await run("click", ["selector": "#t"])
+            let title = try await page("document.title")
+            XCTAssertNotEqual(title, "closed", text)
+        }
+    }
+
+    /// A component's button that shows the component's own words is the component.
+    func testAClickOnAComponentPressesItsOwnButton() async throws {
+        try await open("""
+            <script>customElements.define('x-b', class extends HTMLElement { connectedCallback() {
+              this.attachShadow({mode: 'open'}).innerHTML = '<button style="border-radius:20px;width:120px;height:40px"><slot></slot></button>' } })</script>
+            <x-b id=save role=button style="display:inline-block;cursor:pointer" onclick="document.title = event.composedPath()[0].localName">Save</x-b>
+            """)
+        for selector in ["text=Save", "#save"] {
+            _ = try await page("document.title = ''")
+            let text = try await run("click", ["selector": selector])
+            XCTAssertFalse(text.contains("beside"), text)
+            let title = try await page("document.title")
+            XCTAssertNotEqual(title, "x-b", "the click missed the button in it")
+            XCTAssertNotEqual(title, "", selector)
+        }
+    }
+
     /// What has a picture, an icon or a name of its own is more than the button in it, which may delete it.
     func testAClickOnAPictureNeverPressesTheButtonInIt() async throws {
         let corner = "position:absolute;top:0;right:0;width:20px;height:20px", middle = "position:absolute;top:30px;left:80px;width:40px;height:40px"
         let tile = "position:relative;width:200px;height:100px;cursor:pointer;list-style:none", press = "onclick=\"event.stopPropagation(); document.title='pressed'\""
         let svg = "<svg width=60 height=60><rect width=60 height=60 /></svg>", photo = "background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"
-        try await open("<script>customElements.define('x-l', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = 'Ada' } })</script>"
+        let pictures = "<style>.pic::before { content: ''; position: absolute; inset: 0; \(photo) } .icon::before { content: '\\2605' }</style>"
+        try await open(pictures + "<script>customElements.define('x-l', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = 'Ada' } })</script>"
             + [corner, middle].enumerated().map { i, at in """
                 <li id=photo\(i) style="\(tile);\(photo)"><button aria-label="Delete photo" \(press) style="\(at)">×</button></li>
                 <li id=named\(i) style="\(tile);\(photo)"><button \(press) style="\(at)">Delete</button></li>
                 <div role=option id=smile\(i) title=Smile style="\(tile)">\(svg)<button aria-label=Remove \(press) style="\(at)"></button></div>
                 <div role=tab id=inbox\(i) title=Inbox style="\(tile)"><button \(press) style="\(at)">×</button></div>
                 <div role=option id=ada\(i) style="\(tile)"><x-l></x-l><button \(press) style="\(at)">Remove</button></div>
+                <div role=option id=before\(i) class=pic style="\(tile)"><button \(press) style="\(at)">Delete</button></div>
+                <div role=option id=glyph\(i) class=icon style="\(tile)"><button \(press) style="\(at)">Delete</button></div>
+                <div role=option id=cat\(i) style="\(tile)"><div title="Cat.jpg" style="width:200px;height:100px"><button \(press) style="\(at)">Delete</button></div></div>
+                <div role=option id=span\(i) style="\(tile)">\(svg)<span \(press) style="\(at);cursor:pointer">x</span></div>
                 <div role=row tabindex=0 id=row\(i) style="\(tile)">\(svg)<button \(press) style="\(at)">Delete</button></div>
                 """ }.joined())
-        for name in ["photo", "named", "smile", "inbox", "ada", "row"] {
+        for name in ["photo", "named", "smile", "inbox", "ada", "before", "glyph", "cat", "span", "row"] {
             for i in [0, 1] {
                 _ = try await run("click", ["selector": "#\(name)\(i)"])
                 let title = try await page("document.title")
@@ -655,6 +693,9 @@ import XCTest
         ControlTurns.leave(id, first)
         try await second.value
         XCTAssertEqual(order, ["first", "second"])
+        let stopped = Task { try await ControlTurns.take(id) }   // stopped as its turn comes up
+        stopped.cancel()
+        if let turn = try? await stopped.value { XCTFail("a stopped command had its turn"); ControlTurns.leave(id, turn) }
         let next = try await ControlTurns.take(id)   // the one that gave up holds nobody back
         ControlTurns.leave(id, next)
     }
