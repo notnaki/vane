@@ -160,7 +160,21 @@ import WebKit
 
     private static func install(_ request: [String: String], icon: Data) async
         -> (path: String?, signature: String?, error: String?) {
-        await Task.detached(priority: .userInitiated) { () -> (String?, String?, String?) in
+        await askInstaller { installer, answer in installer.install(request, icon: icon) { answer(($0, $1, $2)) } }
+    }
+
+    /// Settings' Install button for the `vane` command and the agents' skill: the same service
+    /// does it, as the sandbox keeps Vane itself out of those folders.
+    static func agentTools(install: Bool) async -> (state: ControlHooks.AgentTools?, error: String?) {
+        let (word, _, error) = await askInstaller { installer, answer in
+            installer.agentTools(install: install) { answer(($0, nil, $1)) }
+        }
+        return (word.flatMap(ControlHooks.AgentTools.init), error)
+    }
+
+    private typealias Answer = (String?, String?, String?)
+    private static func askInstaller(_ ask: @escaping @Sendable (VaneWebAppInstalling, @escaping @Sendable (Answer) -> Void) -> Void) async -> Answer {
+        await Task.detached(priority: .userInitiated) { () -> Answer in
             let service = Bundle.main.bundleURL.appendingPathComponent("Contents/XPCServices/\(WebAppBundle.serviceName).xpc")
             guard let requirement = AppIconPersistence.signingRequirement(for: service) else {
                 return (nil, nil, "The installer is missing from this copy of Vane.")
@@ -174,7 +188,7 @@ import WebKit
                 let once = Once(done)
                 let proxy = connection.remoteObjectProxyWithErrorHandler { once.finish((nil, nil, $0.localizedDescription)) }
                 guard let installer = proxy as? VaneWebAppInstalling else { once.finish((nil, nil, "No installer.")); return }
-                installer.install(request, icon: icon) { path, signature, error in once.finish((path, signature, error)) }
+                ask(installer) { once.finish($0) }
             }
         }.value
     }

@@ -374,8 +374,9 @@ requests, since they have no team ID, so try them in a build signed with your te
 ## Agents and the `vane` CLI
 
 With **Settings → Advanced → Developer → Allow agents to control Vane** on, agents running
-as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
-read pages, click, type and take screenshots. While an agent uses a page or a tab, a
+as you can drive Vane from a terminal with the `vane` command: open tabs, read pages,
+click, type and take screenshots. **Install**, just below the switch, puts the command in place and
+teaches Claude Code, Codex and other agents to use it. While an agent uses a page or a tab, a
 pill with **Stop** at the top of the page says what it is doing, and a pointer moves to each
 element it uses. It can't quit Vane, delete data (except the cookies and storage of the site
 a tab is on), install extensions or change privacy and security settings, but its `eval` command can read anything a page can, passwords typed into it

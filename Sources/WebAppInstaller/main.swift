@@ -3,7 +3,8 @@ import CoreServices
 
 /// The unsandboxed half of Add to Dock: builds, signs and places a site web app in
 /// ~/Applications. Only the Vane.app that contains it may connect (its own designated
-/// requirement, as IconService does), and it writes nowhere else.
+/// requirement, as IconService does). It also runs that Vane's own `vane install` (docs/CLI.md),
+/// for the Install button in Settings, and writes nowhere else.
 final class WebAppInstaller: NSObject, NSXPCListenerDelegate, VaneWebAppInstalling {
     private let host: URL
     private let requirement: String
@@ -48,6 +49,11 @@ final class WebAppInstaller: NSObject, NSXPCListenerDelegate, VaneWebAppInstalli
         } catch {
             reply(nil, nil, "\(error)")
         }
+    }
+
+    func agentTools(install: Bool, withReply reply: @escaping @Sendable (String?, String?) -> Void) {
+        let answer = WebAppBundle.agentTools(in: host, install: install)
+        reply(answer.state, answer.error)
     }
 }
 

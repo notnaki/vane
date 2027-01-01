@@ -29,6 +29,28 @@ final class WebAppBundleTests: XCTestCase {
         return app
     }
 
+    /// Settings' Install button: the service runs the `vane` inside its own Vane, and passes on
+    /// how things are or why it couldn't.
+    func testTheInstallerRunsItsOwnVanesInstall() throws {
+        let helpers = folder.appendingPathComponent("Vane.app/Contents/Helpers"), host = folder.appendingPathComponent("Vane.app")
+        XCTAssertNotNil(WebAppBundle.agentTools(in: host, install: false).error, "no vane in this copy")
+        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+        func vane(_ script: String) throws {
+            let file = helpers.appendingPathComponent("vane")
+            try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        try vane("echo \"$*\" >> '\(folder.path)/ran'; echo outdated")
+        XCTAssertEqual(WebAppBundle.agentTools(in: host, install: false).state, "outdated")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("ran"), encoding: .utf8), "install --check\n", "looking installs nothing")
+        XCTAssertEqual(WebAppBundle.agentTools(in: host, install: true).state, "outdated", "what a second look says, not what was hoped for")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("ran"), encoding: .utf8), "install --check\ninstall\ninstall --check\n")
+        try vane("echo 'another program is there' >&2; exit 1")
+        let refused = WebAppBundle.agentTools(in: host, install: true)
+        XCTAssertNil(refused.state)
+        XCTAssertEqual(refused.error, "another program is there")
+    }
+
     func testWebAppIDsHaveThePrefixAndExactlyTheHexDigits() {
         let prefix = WebAppRules.bundlePrefix
         XCTAssertTrue(WebAppBundle.isWebAppID(prefix + String(repeating: "a", count: 32), hexDigits: 32))

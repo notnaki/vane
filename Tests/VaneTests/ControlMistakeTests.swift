@@ -117,6 +117,50 @@ final class ControlMistakeTests: XCTestCase {
         XCTAssertEqual(CLI.help(for: ["nonsense"]), CLI.usage)
     }
 
+    /// `vane install` in a home folder of its own, as Settings' Install button runs it.
+    func testInstallLinksTheCommandAndTeachesTheAgentsThatAreHere() throws {
+        let files = FileManager.default, home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
+        defer { try? files.removeItem(atPath: home) }
+        try files.createDirectory(atPath: home, withIntermediateDirectories: true)
+        let me = "/Applications/Vane.app/Contents/Helpers/vane", link = home + "/.local/bin/vane"
+        let general = home + "/.agents/skills/vane/SKILL.md", claude = home + "/.claude/skills/vane/SKILL.md"
+
+        XCTAssertEqual(CLI.installed(home: home, me: me), .missing)
+        XCTAssertEqual(try CLI.install(home: home, me: me), [link, general])
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link), me)
+        XCTAssertEqual(try String(contentsOfFile: general, encoding: .utf8), Skill.text)
+        XCTAssertFalse(files.fileExists(atPath: home + "/.claude"), "no folder for an agent that isn't here")
+        XCTAssertEqual(CLI.installed(home: home, me: me), .installed)
+
+        try files.createDirectory(atPath: home + "/.claude", withIntermediateDirectories: true)
+        XCTAssertEqual(CLI.installed(home: home, me: me), .outdated, "Claude Code came later and has no skill yet")
+        XCTAssertEqual(try CLI.install(home: home, me: me), [link, general, claude])
+        XCTAssertEqual(CLI.installed(home: home, me: me), .installed)
+
+        try Data("an older Vane's skill".utf8).write(to: URL(fileURLWithPath: claude))
+        XCTAssertEqual(CLI.installed(home: home, me: me), .outdated)
+        _ = try CLI.install(home: home, me: me)
+        let moved = "/Users/ada/Applications/Vane.app/Contents/Helpers/vane"
+        XCTAssertEqual(CLI.installed(home: home, me: moved), .outdated, "Vane was moved")
+        _ = try CLI.install(home: home, me: moved)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link), moved)
+    }
+
+    func testInstallLeavesAnotherProgramCalledVaneAlone() throws {
+        let files = FileManager.default, home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
+        defer { try? files.removeItem(atPath: home) }
+        try files.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+        let me = "/Applications/Vane.app/Contents/Helpers/vane", link = home + "/.local/bin/vane", other = home + "/.local/pipx/venvs/vane/bin/vane"
+        try files.createSymbolicLink(atPath: link, withDestinationPath: other)
+        XCTAssertEqual(CLI.installed(home: home, me: me), .missing)
+        XCTAssertThrowsError(try CLI.install(home: home, me: me)) {
+            guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }
+            XCTAssertTrue(message.contains(other), message)
+        }
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link), other)
+        XCTAssertFalse(files.fileExists(atPath: home + "/.agents"), "all of it or none")
+    }
+
     func testAMissingDataFolderIsNotAVaneThatIsOff() {
         XCTAssertThrowsError(try CLI.send(CLI.Call(method: "tabs.list"), directories: ["/no/such/folder"])) {
             guard case CLI.Failure.unreachable(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }

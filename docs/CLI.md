@@ -17,16 +17,25 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
   it needs the switch too). Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
   Opening one can take the keyboard from the app you are typing in, like any app that opens.
 
-Put it on your `PATH` and give your agent the skill:
+Then put the command in place and give your agents the skill: click **Install** beside
+**Command and skill for agents**, just below that switch. It says **Installed** once both are there,
+and **Update** when a newer Vane has a newer skill, or Claude Code came to this Mac since. From a terminal:
 
 ```sh
-/Applications/Vane.app/Contents/Helpers/vane install-cli          # links ~/.local/bin/vane
-vane skills install --target claude-code                         # ~/.claude/skills/vane/SKILL.md
-vane skills install --target codex                               # ~/.agents/skills/vane/SKILL.md
-vane skills get                                                  # print it
+/Applications/Vane.app/Contents/Helpers/vane install              # the same as the button
+vane install --check                                             # installed, outdated or missing
 ```
 
-`--project` installs the skill into the current folder instead of your home folder.
+| What | Where |
+| --- | --- |
+| The command, a link into Vane.app | `~/.local/bin/vane` |
+| The skill for Codex and other agents | `~/.agents/skills/vane/SKILL.md` |
+| The skill for Claude Code, if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` |
+
+Another program's `~/.local/bin/vane` is left alone, and the answer names it. Agents find the command there
+by themselves; to type `vane` yourself, `~/.local/bin` must be on your `PATH`. One part at a time:
+`vane install-cli`, `vane skills install --target claude-code|codex|general` (`--project` puts
+the skill in the current folder instead) and `vane skills get`, which prints it.
 `vane --version` says which Vane the tool belongs to, and `vane help browse click` (or
 `vane browse click --help`) prints one command's own lines. A wrong word names the right
 one: `vane goto` answers ``did you mean `vane browse open`?``.

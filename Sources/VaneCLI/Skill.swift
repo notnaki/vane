@@ -10,6 +10,7 @@ enum Skill {
     # vane
 
     `vane` drives a running Vane; input reaches the page as real events without taking focus.
+    `vane: command not found`: run it as `~/.local/bin/vane`.
     Exit 2: Vane isn't running or agent control is off (ask the user to turn on Settings →
     Advanced → "Allow agents to control Vane"), or the user pressed Stop: then stop, don't retry
     around it or ask for it back. Exit 1: the error says what to do instead.

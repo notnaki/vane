@@ -219,7 +219,7 @@ enum CLI {
         "browse record": (1, ["--fps", "-o"]),
         // Run by the client itself (main.swift).
         "batch": (.max, browseCommon), "script": (1, []), "events": (.max, ["--count", "--timeout"]),
-        "on": (.max, ["--count", "--timeout"]), "hooks": (.max, []), "skills": (1, ["--target", "--project"]), "install-cli": (0, []),
+        "on": (.max, ["--count", "--timeout"]), "hooks": (.max, []), "skills": (1, ["--target", "--project"]), "install-cli": (0, []), "install": (0, ["--check"]),
     ]
     /// Commands that only read, whose long answers `--from` reads on in: one that acts would act again.
     private static let resumable: Set<String> = ["tabs", "browse read", "browse text", "browse snapshot", "browse get", "browse find",
@@ -848,11 +848,7 @@ enum CLI {
     // MARK: Local commands
 
     static func installSkill(target: String, project: Bool, home: String, cwd: String) throws -> String {
-        let folder = switch target {
-        case "claude-code": ".claude/skills/vane"
-        case "codex", "general": ".agents/skills/vane"
-        default: throw Failure.refused("--target claude-code, codex or general")
-        }
+        guard let folder = skillFolder(target) else { throw Failure.refused("--target claude-code, codex or general") }
         let directory = (project ? cwd : home) + "/" + folder
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let file = directory + "/SKILL.md"
@@ -860,15 +856,48 @@ enum CLI {
         return file
     }
 
-    /// `~/.local/bin/vane` → this binary inside Vane.app.
-    static func installCLI(home: String) throws -> String {
-        guard let me = Bundle.main.executableURL?.resolvingSymlinksInPath().path else {
-            throw Failure.refused("can't tell where this vane is")
+    /// Where this binary is, inside Vane.app.
+    static var me: String? { Bundle.main.executableURL?.resolvingSymlinksInPath().path }
+
+    enum Installed: String { case installed, outdated, missing }
+
+    /// The agents to teach: any that read ~/.agents, and Claude Code where it is used.
+    private static func agents(home: String) -> [String] {
+        ["general"] + (FileManager.default.fileExists(atPath: home + "/.claude") ? ["claude-code"] : [])
+    }
+    private static func skillFolder(_ target: String) -> String? {
+        switch target {
+        case "claude-code": ".claude/skills/vane"
+        case "codex", "general": ".agents/skills/vane"
+        default: nil
         }
+    }
+    /// A link an installed Vane made, wherever that Vane was.
+    private static func isOurs(_ destination: String) -> Bool { destination.hasSuffix(".app/Contents/Helpers/vane") }
+
+    /// `vane install`: the command and the skill at once. Settings' Install button runs it too.
+    static func install(home: String, me: String? = me) throws -> [String] {
+        try [installCLI(home: home, me: me)] + agents(home: home).map { try installSkill(target: $0, project: false, home: home, cwd: home) }
+    }
+
+    /// `vane install --check`: whether the link leads to this Vane and the skills are its own.
+    static func installed(home: String, me: String? = me) -> Installed {
+        let link = try? FileManager.default.destinationOfSymbolicLink(atPath: home + "/.local/bin/vane")
+        let skills = agents(home: home).compactMap(skillFolder).map { try? String(contentsOfFile: "\(home)/\($0)/SKILL.md", encoding: .utf8) }
+        if link != nil, link == me, skills.allSatisfy({ $0 == Skill.text }) { return .installed }
+        return link.map(isOurs) == true || skills.contains { $0 != nil } ? .outdated : .missing
+    }
+
+    /// `~/.local/bin/vane` → this binary inside Vane.app.
+    static func installCLI(home: String, me: String? = me) throws -> String {
+        guard let me else { throw Failure.refused("can't tell where this vane is") }
         let bin = home + "/.local/bin", link = bin + "/vane"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: link) {
             if existing == me { return link }
+            guard isOurs(existing) else {
+                throw Failure.refused("\(link) already leads to another program (\(existing)); move it out of the way first")
+            }
             try FileManager.default.removeItem(atPath: link)
         } else if FileManager.default.fileExists(atPath: link) {
             throw Failure.refused("\(link) exists and isn't a link; move it out of the way first")
@@ -940,6 +969,8 @@ enum CLI {
           selectors: @e3 (snapshot ref), CSS, text=…, role=button[name="…"], xpath=…
 
         setup:
+          install [--check]            (both of the two below: the command, and the skill for the agents on this Mac;
+                                       --check only says installed, outdated or missing)
           skills get                   skills install --target claude-code|codex|general [--project]
           install-cli                  (links ~/.local/bin/vane to this binary)
 

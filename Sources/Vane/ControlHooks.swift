@@ -10,6 +10,11 @@ import Foundation
     package static var setAgentControl: (Bool) -> Void = { SecurityOptIn.set(allowKey, on: $0) }
     /// Whether the switch is on: the preference alone, written by another program, is not enough.
     package static var agentControlOn: Bool { SecurityOptIn.isOn(allowKey) }
+    /// The `vane` command and the agents' skill: in place, an older Vane's (or not for every
+    /// agent here), or not there. The words of `vane install --check`.
+    package enum AgentTools: String, Sendable { case installed, outdated, missing }
+    /// Looks how they are, or puts them in place first. Filled by VaneMenu (`AddToDock`).
+    package static var agentTools: (_ install: Bool) async -> (state: AgentTools?, error: String?) = { _ in (nil, nil) }
     /// A tab closed (`Tab.tearDown`): the files an agent uploaded to it go.
     package static var tabClosed: (UUID) -> Void = { _ in }
 }

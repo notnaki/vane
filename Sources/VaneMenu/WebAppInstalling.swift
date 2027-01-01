@@ -24,6 +24,11 @@ import vane
     /// error message.
     func install(_ request: [String: String], icon: Data,
                  withReply reply: @escaping @Sendable (String?, String?, String?) -> Void)
+
+    /// The `vane` command and the agents' skill (docs/CLI.md): `install` puts them in place,
+    /// otherwise it only looks. Replies with `vane install --check`'s word, or nil and an error
+    /// message. Takes no path, name or text: what goes where is the bundled `vane`'s own say.
+    func agentTools(install: Bool, withReply reply: @escaping @Sendable (String?, String?) -> Void)
 }
 
 package enum WebAppBundle {
@@ -43,6 +48,19 @@ package enum WebAppBundle {
         guard service.lastPathComponent == serviceName + ".xpc", xpcServices.lastPathComponent == "XPCServices",
               host.pathExtension == "app", !host.path.contains("/AppTranslocation/") else { return nil }
         return host
+    }
+
+    /// Runs the `vane` inside `host`, which knows where its link and skills go.
+    static func agentTools(in host: URL, install: Bool) -> (state: String?, error: String?) {
+        let vane = host.appendingPathComponent("Contents/Helpers/vane").path
+        do {
+            if install { try run(vane, ["install"]) }
+            return (try run(vane, ["install", "--check"]).trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        } catch let failure as RunFailure {
+            return (nil, failure.message.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            return (nil, error.localizedDescription)
+        }
     }
 
     /// What a copy of the template must be signed as. In a Developer ID build that is the
@@ -220,18 +238,27 @@ package enum WebAppBundle {
         return ctx.makeImage()
     }
 
-    private static func run(_ tool: String, _ args: [String]) throws {
+    private struct RunFailure: Error, CustomStringConvertible {
+        let tool: String, message: String
+        var description: String { "\(tool) failed: \(message)" }
+    }
+
+    @discardableResult
+    private static func run(_ tool: String, _ args: [String]) throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
-        let err = Pipe()
+        // Each is a few lines at most, so reading one to its end can't block on the other.
+        let out = Pipe(), err = Pipe()
         p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
+        p.standardOutput = out
         try p.run()
         let message = err.fileHandleForReading.readDataToEndOfFile()
+        let output = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
-            throw Failure(description: "\(tool) failed: \(String(decoding: message, as: UTF8.self))")
+            throw RunFailure(tool: tool, message: String(decoding: message, as: UTF8.self))
         }
+        return String(decoding: output, as: UTF8.self)
     }
 }
