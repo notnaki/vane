@@ -359,15 +359,27 @@ import XCTest
             <header style="height:100px">Header</header>
             <div style="height:200px;overflow:auto"><ul role=tree><li role=treeitem aria-expanded=true id=under onclick="document.title='under'"><div>lib</div><ul role=group>\(String(repeating: children, count: 2))</ul></li></ul></div>
             <div style="height:300px;overflow:auto"><ul role=tree><li role=treeitem aria-expanded=true id=tall onclick="document.title='tall'"><div>src</div><ul role=group>\(String(repeating: children, count: 12))</ul></li></ul></div>
+            <div style="height:200px;overflow:auto"><ul role=tree><li role=treeitem aria-expanded=true id=pane onclick="document.title='pane'">bare<ul role=group>\(String(repeating: children, count: 6))</ul></li></ul></div>
+            <ul role=tree><li role=treeitem aria-expanded=true id=bare onclick="document.title='bare'">Deciduous<ul role=group>\(String(repeating: children, count: 6))</ul></li></ul>
             <script>words.addEventListener('click', () => document.title = 'leaf'); head.addEventListener('click', () => document.title = 'docs')
             for (const it of document.querySelectorAll('.it')) it.addEventListener('click', e => { e.stopPropagation(); document.title = 'child' })</script>
             """)
-        for (selector, word) in [("#leaf", "leaf"), ("text=parent 1", "leaf"), ("#open", "docs"), ("text=Docs", "docs"), ("#tall", "tall"), ("#under", "under")] {
+        for (selector, word) in [("#leaf", "leaf"), ("text=parent 1", "leaf"), ("#open", "docs"), ("text=Docs", "docs"), ("#tall", "tall"), ("#under", "under"), ("#bare", "bare"), ("#pane", "pane")] {
             _ = try await page("document.title = ''")
-            let text = try await run("click", ["selector": selector])
+            let text: String
+            do { text = try await run("click", ["selector": selector]) } catch { text = "\(error)" }
             let title = try await page("document.title")
             XCTAssertEqual(title, word, "\(selector)\n\(text)")
         }
+    }
+
+    /// Words that are cut off stay as the page shows them.
+    func testAClickOnACutOffTextDoesNotScrollItsBox() async throws {
+        try await open("<div role=row tabindex=0 id=row onclick=\"document.title='row'\" style='position:relative;width:200px;height:40px;overflow:hidden'>"
+            + "\(String(repeating: "many words ", count: 40))<button style='position:absolute;left:60px;top:14px;width:80px;height:26px'>Delete</button></div>")
+        _ = try await run("click", ["selector": "#row"])
+        let state = try await page("document.title + row.scrollTop")
+        XCTAssertEqual(state, "row0")
     }
 
     /// A component's button that shows the component's own words is the component.

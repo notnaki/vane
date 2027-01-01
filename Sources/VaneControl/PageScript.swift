@@ -410,6 +410,21 @@ enum PageScript {
             const field = typed.has(role(inner)) && (inner.matches('textarea, input:not([type=range])') || editable(inner));
             return field || el.shadowRoot && inner.getRootNode() === el.shadowRoot && inner.querySelector('slot:not([name])') ? null : inner;
           };
+          // Brings an element or a text into view. A text comes with what holds it, which can be taller than
+          // the window or the pane it scrolls in; then those are scrolled to its first line.
+          const bring = (target, block) => {
+            const up = at => at.parentElement || at.getRootNode().host;
+            let at = target instanceof Range ? up(target.startContainer) : target;
+            while (at !== target && contents(at)) at = up(at);
+            at.scrollIntoView({block, inline: 'center', behavior: 'instant'});
+            if (at === target) return;
+            const show = (pane, top, bottom) => {
+              const line = target.getClientRects()[0], y = line && line.top + line.height / 2;
+              if (y < top || y > bottom) pane.scrollBy({top: y - (top + bottom) / 2, behavior: 'instant'});
+            };
+            for (; at && at !== document.documentElement; at = up(at)) { const b = at.getBoundingClientRect(); show(at, b.top, b.bottom); }
+            show(window, 0, innerHeight);
+          };
           // The first words of `el` that are in no control in it and not only for a screen reader. Not a
           // sign, or an icon font's name for one: a × closes things.
           const words = el => {
@@ -417,10 +432,9 @@ enum PageScript {
             for (let node; node = texts.nextNode();) {
               const around = node.parentElement, owner = /[\p{L}\p{N}]/u.test(node.data) && shown(around) && control(around);
               if (owner === false || owner && owner !== el && holds(el, owner) || /^[^,]*(icon|symbol)/i.test(getComputedStyle(around).fontFamily)) continue;
-              // In view first: what is scrolled away lies under something else, or nowhere.
-              around.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
               const range = document.createRange();
               range.selectNodeContents(node);
+              bring(range, 'center');   // what is scrolled away lies under something else, or nowhere
               const b = range.getClientRects()[0], hit = b && under(b.left + b.width / 2, b.top + b.height / 2);
               if (b?.width && hit && holds(around, hit)) return range;
             }
@@ -496,18 +510,11 @@ enum PageScript {
             if (!sel) return {doc, line: onView({left: at.x, top: at.y, width: 0, height: 0}), name: '', frame: framed(document.elementFromPoint(at.x, at.y)), menu: menu(at.x, at.y)};
             const el = find(sel), target = instead?.at || drawn(el) || fail('that element has no size on screen');
             const text = target instanceof Range;
-            let near = text ? target.startContainer.parentElement || target.startContainer.getRootNode().host : target;
-            while (text && contents(near)) near = near.parentElement || near.getRootNode().host;
             const locate = block => {
-              near.scrollIntoView({block, inline: 'center', behavior: 'instant'});
+              bring(target, block);
               let b = target.getBoundingClientRect();
               if (!b.width && !b.height) fail('that element has no size on screen');
-              // Text is brought in by what holds it, which can be taller than the window.
-              if (text && (b.top < 0 || b.bottom > innerHeight)) {
-                scrollBy({top: b.top + b.height / 2 - innerHeight / 2, behavior: 'instant'});
-                b = target.getBoundingClientRect();
-                if (b.bottom < 0 || b.top > innerHeight) fail('that text could not be scrolled into view');
-              }
+              if (text && (b.bottom < 0 || b.top > innerHeight)) fail('that text could not be scrolled into view');
               if (at) {
                 let p = {left: b.left + at.x, top: b.top + at.y, width: 0, height: 0};
                 if (p.top < 0 || p.top > innerHeight || p.left < 0 || p.left > innerWidth) {
