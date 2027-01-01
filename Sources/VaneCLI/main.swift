@@ -31,7 +31,7 @@ do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch
 if arguments.has("--help") || arguments.has("-h") { say(CLI.help(for: arguments.positional)); exit(0) }
 if arguments.has("--version") { say("vane \(CLI.version())"); exit(0) }
 // The commands below that never become a request are checked here; `CLI.call` checks the rest.
-if let first = arguments.positional.first, ["batch", "script", "events", "on", "hooks", "skills", "install-cli"].contains(first) {
+if let first = arguments.positional.first, ["batch", "script", "events", "on", "hooks", "skills", "install-cli", "install"].contains(first) {
     do { try CLI.checkFits(arguments) } catch CLI.Failure.refused(let m) { fail(m, 1) }
 }
 func limit(_ a: CLI.Arguments) -> Int { Swift.max(a.value("--max").flatMap(Int.init) ?? 12_000, 1) }
@@ -59,10 +59,10 @@ case "skills":
         } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
     default: fail("vane skills get | vane skills install --target claude-code|codex|general [--project]", 1)
     }
-case "install-cli":
+case "install" where arguments.has("--check"): say(CLI.installed(home: home).line); exit(0)
+case "install", "install-cli":
     do {
-        let link = try CLI.installCLI(home: home)
-        say(link)
+        say(try (arguments.positional.first == "install" ? CLI.install(home: home, only: arguments.value("--only").map { try CLI.agents(named: $0) }) : [CLI.installCLI(home: home)]).joined(separator: "\n"))
         if !(environment["PATH"] ?? "").split(separator: ":").contains(Substring(home + "/.local/bin")) {
             say("add ~/.local/bin to your PATH to run `vane` by name")
         }

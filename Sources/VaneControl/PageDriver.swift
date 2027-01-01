@@ -175,7 +175,7 @@ import VaneTools
             // Once the click is in, the user's own next right click opens its menu again.
             defer { menus?.suppressMenusUntil = 0 }
             let (_, seen) = try await delivered(right ? "contextmenu" : "click", web, in: spot.doc, unseen: spot.frame) {
-                menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
+                menus?.suppressMenusUntil = .infinity
                 try click(web, at: spot.point, count: r.bool("double") ? 2 : 1, right: right)
             }
             if let over = spot.over { note(web, "the click \(over)") }
@@ -339,9 +339,15 @@ import VaneTools
         if !keys.isEmpty {
             try await delivered("keyup", web, in: doc, times: keys.count, unseen: frame) { for key in keys { try send(key, web) } }
         }
-        guard !frame, let kept = (try? await js(web, "return V.kept(text, fills)", ["text": all ?? text, "fills": fills], timeout: 2, appear: 0)) as? [String: Any] else { return }
-        if let error = kept["error"] as? String { throw ControlError("page_error", error) }
-        if let text = kept["note"] as? String { note(web, text) }
+        if frame { return }
+        let kept: [String: Any]?
+        do { kept = try await js(web, "return V.kept(text, fills)", ["text": all ?? text, "fills": fills], timeout: 2, appear: 0) as? [String: Any] }
+        catch {
+            if (error as? ControlError)?.code == busy.code { note(web, "the page is still busy with the text; read the field before going on") }
+            return
+        }
+        if let error = kept?["error"] as? String { throw ControlError("page_error", error) }
+        if let text = kept?["note"] as? String { note(web, text) }
     }
 
     /// Presses on `selector`, moves and lets go. What the page marks as draggable goes by drag
@@ -405,9 +411,13 @@ import VaneTools
             show(found, web, verb, pressed: true)
         }
         for _ in 0..<20 {
-            // No answer: the click opened a dialog, left the page or took the box away.
-            guard let now = try? await js(web, "return V.state(V.find(sel))", ["sel": selector], timeout: 0.5, appear: 0) as? Bool,
-                  now != want else { return }
+            let now: Bool?
+            do { now = try await js(web, "return V.state(V.find(sel))", ["sel": selector], timeout: 5, appear: 0) as? Bool }
+            catch {   // the click opened a dialog, left the page or took the box away, unless the page is only busy
+                if (error as? ControlError)?.code == busy.code { note(web, "the page is still busy with the click; look at the box before going on") }
+                return
+            }
+            guard let now, now != want else { return }
             try await Task.sleep(for: .milliseconds(50))
         }
         throw ControlError("page_error", "that is still \(want ? "unchecked" : "checked") after the click")
@@ -1337,8 +1347,9 @@ import VaneTools
     }
 
     /// Native events reach the page's process a moment after they are sent, so the next
-    /// command could otherwise read the page from before them. Waits (up to a second) for the
-    /// page to see a `type` event, or for the document to go, as a click on a link makes it.
+    /// command could otherwise read the page from before them. Waits for the page to see a
+    /// `type` event, or for the document to go, as a click on a link makes it: a second
+    /// from the last it saw, or five without an answer from a page that is busy.
     ///
     /// `located` is the document the target was found in. Nothing is sent until the page says
     /// that document is still showing, or, without one, that it answers at all; a slow page
@@ -1362,11 +1373,18 @@ import VaneTools
             note(web, "that went inside the frame, where what it changed can't be read; `vane browse screenshot` shows it")
             return (before.0, true)
         }
-        var last = before.1, moved = Date.now
-        while Date.now.timeIntervalSince(moved) < 1 {
-            guard let now = try? await seen(0.5) else { return (before.0, true) }
-            if now.0 != before.0 || now.1 >= before.1 + times { return (before.0, true) }
-            if now.1 > last { last = now.1; moved = .now }   // the rest of a long word is on its way
+        var last = before.1, moved = Date.now, looks = 0, unanswered = 0
+        // Looks are counted too: a second in which Vane itself was held up says nothing of the page.
+        while unanswered < 10, looks < 10 || Date.now.timeIntervalSince(moved) < 1 {
+            do {
+                let now = try await seen(0.5)
+                if now.0 != before.0 || now.1 >= before.1 + times { return (before.0, true) }
+                if now.1 > last { last = now.1; moved = .now; looks = 0 }   // the rest of a long word is on its way
+                looks += 1
+                unanswered = 0
+            } catch let error as ControlError where error.code == busy.code && PagePrinting.waiting.isEmpty {
+                unanswered += 1   // at work on one event, and it gets the next only after that
+            } catch { return (before.0, true) }   // gone, or held by a dialog or print panel (a pop-up's too) until someone answers
             try await Task.sleep(for: .milliseconds(25))
         }
         return (before.0, false)

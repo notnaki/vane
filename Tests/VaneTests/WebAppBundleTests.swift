@@ -29,6 +29,43 @@ final class WebAppBundleTests: XCTestCase {
         return app
     }
 
+    /// Settings' Install button: the service runs the `vane` inside its own Vane, and passes on
+    /// how things are or why it couldn't.
+    func testTheInstallerRunsItsOwnVanesInstall() throws {
+        let helpers = folder.appendingPathComponent("Vane.app/Contents/Helpers"), host = folder.appendingPathComponent("Vane.app")
+        XCTAssertNotNil(WebAppBundle.agentTools(in: host, install: nil).error, "no vane in this copy")
+        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+        func vane(_ script: String) throws {
+            let file = helpers.appendingPathComponent("vane")
+            try Data("#!/bin/sh\n\(script)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let ran = folder.appendingPathComponent("ran")
+        try vane("echo \"$*\" >> '\(ran.path)'; echo outdated: general")
+        XCTAssertEqual(WebAppBundle.agentTools(in: host, install: nil).line, "outdated: general")
+        XCTAssertEqual(try String(contentsOf: ran, encoding: .utf8), "install --check\n", "looking installs nothing")
+        for (pick, said) in [((true, true), "general,claude-code"), ((true, false), "claude-code"), ((false, true), "general"), ((false, false), "none")] {
+            try? FileManager.default.removeItem(at: ran)
+            XCTAssertEqual(WebAppBundle.agentTools(in: host, install: pick).line, "outdated: general", "what a second look says, not what was hoped for")
+            XCTAssertEqual(try String(contentsOf: ran, encoding: .utf8), "install --only \(said)\ninstall --check\n")
+        }
+        try vane("echo 'another program is there' >&2; exit 1")
+        let refused = WebAppBundle.agentTools(in: host, install: (true, true))
+        XCTAssertNil(refused.line)
+        XCTAssertEqual(refused.error, "another program is there")
+        try vane("kill -9 $$")
+        XCTAssertEqual(WebAppBundle.agentTools(in: host, install: (true, true)).error?.isEmpty, false, "stopped without a word still gets a reason")
+    }
+
+    /// Settings reads the line `vane install --check` prints.
+    func testWhatTheCommandSaysIsReadByAgent() {
+        typealias Tools = ControlHooks.AgentTools
+        XCTAssertEqual(Tools("installed: general, claude-code"), Tools(state: .installed, agents: [.claudeCode, .others]))
+        XCTAssertEqual(Tools("outdated: general"), Tools(state: .outdated, agents: [.others]))
+        XCTAssertEqual(Tools("installed: no agents"), Tools(state: .installed, agents: []))
+        XCTAssertNil(Tools("something else"))
+    }
+
     func testWebAppIDsHaveThePrefixAndExactlyTheHexDigits() {
         let prefix = WebAppRules.bundlePrefix
         XCTAssertTrue(WebAppBundle.isWebAppID(prefix + String(repeating: "a", count: 32), hexDigits: 32))

@@ -1246,6 +1246,7 @@ struct AdvancedPane: View {
                              + "agents running as you on this Mac. Its eval command can read anything a page can, including what you type "
                              + "into password fields, which is why this is off by default. It can't quit Vane, delete data, install "
                              + "extensions or change privacy and security settings; it may change a few others, like Battery Saver. Stop on the pill that shows while an agent works turns this off.")
+                    AgentToolsRow()
                 }
             }
 

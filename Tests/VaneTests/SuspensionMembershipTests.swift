@@ -97,7 +97,8 @@ import XCTest
             page.kind = .pinned
             owner.stashes[UUID()] = stash([page])
         } else { owner.tabs = [page] }
-        page.lastActive = .distantPast
+        // Not the distant past: the app's own sweep, once a minute here too, would archive it mid-test.
+        page.lastActive = .now - 60
         previousSuspension = Prefs.suspendTabs
         Prefs.suspendTabs = true
         return (owner, page)
@@ -105,6 +106,7 @@ import XCTest
 
     func testSleepCountsFromWhenThePageStoppedBeingUsed() async throws {
         let (_, page) = try await backgroundPage()
+        page.lastActive = .distantPast
         page.lastQuiet = .now   // its small window just closed, or its podcast was just paused
         await Suspension.suspendIfEligible(page, underPressure: false, draftCheck: { _ in false })
         XCTAssertFalse(page.suspended)
@@ -115,6 +117,7 @@ import XCTest
 
     func testAPageAnAgentIsWorkingInStaysAwake() async throws {
         let (_, page) = try await backgroundPage()
+        page.lastActive = .distantPast
         let activity = AgentControlActivity()
         activity.mark(page, acting: false)
         await Suspension.suspendIfEligible(page, underPressure: true, draftCheck: { _ in false })
@@ -186,7 +189,7 @@ import XCTest
         })
         XCTAssertFalse(page.suspended, "The pane beside a newly selected tab remains visible")
         owner.current = nil; owner.splits = []
-        page.lastActive = .distantPast
+        page.lastActive = .now - 60
         await Suspension.suspendIfEligible(page, underPressure: true, draftCheck: { _ in
             page.presentationOwner = UUID()
             return false

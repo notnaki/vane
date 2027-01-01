@@ -199,7 +199,7 @@ import XCTest
         Prefs.suspendTabs = true
         defer { Prefs.suspendTabs = previous }
         for tab in [draft, clean] {
-            tab.lastActive = .distantPast
+            tab.lastActive = .now - 60   // idle, and not long enough for the app's own sweep to archive it
             await Suspension.suspendIfEligible(tab, underPressure: true, draftCheck: { _ in false })
         }
         XCTAssertEqual([draft.suspended, clean.suspended], [false, true])
