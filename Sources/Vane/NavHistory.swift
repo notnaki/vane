@@ -59,7 +59,7 @@ extension NavHistory {
     /// nothing rather than an empty menu, and the glyph is disabled in that state anyway.
     @MainActor static func menu(for tab: Tab, back: Bool) -> NSMenu? {
         let list = tab.web.backForwardList
-        let entries = back ? list.backList : list.forwardList
+        let entries = (tab.web as? LinkContextWebView)?.entries(back: back) ?? (back ? list.backList : list.forwardList)
         let picks = order(count: entries.count, back: back)
         guard !picks.isEmpty else { return nil }
         // Kept only for the life of one menu: a new one supersedes the last, and holding

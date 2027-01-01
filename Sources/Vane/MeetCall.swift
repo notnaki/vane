@@ -70,7 +70,7 @@ import WebKit
         let request = UUID()
         tab.meetCallRead = request
         let generation = tab.permissionGeneration
-        web.evaluateJavaScript("window.__vaneMeetCallState && window.__vaneMeetCallState()", in: nil, in: world) { [weak tab] result in
+        web.evaluateQuietly("window.__vaneMeetCallState && window.__vaneMeetCallState()", in: world) { [weak tab] result in
             guard let tab, tab.existingWeb === web, !tab.tornDown, !tab.suspended,
                   tab.meetCallRead == request, tab.permissionGeneration == generation,
                   supports(tab.currentURL), case .success(let value) = result,

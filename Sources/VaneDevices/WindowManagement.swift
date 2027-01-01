@@ -240,7 +240,7 @@ import vane
         guard page.extended != extended || page.told && again, let web = page.web else { return }
         page.extended = extended
         page.told = true
-        web.evaluateJavaScript("window.\(messageName)?.(\(extended))", in: nil, in: .page)
+        web.evaluateQuietly("window.\(messageName)?.(\(extended))", in: .page) { _ in }
     }
 
     private static func layout(_ page: Page) -> String {

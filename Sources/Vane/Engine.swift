@@ -87,6 +87,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         // Vane asked for this load, so a download it brings counts as the user's.
         navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: request.url)
+        steps.ownLoad = true
         return requested(super.load(request))
     }
 
@@ -94,17 +95,20 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         // Vane asked for this load, so a download it brings counts as the user's.
         navigationOwner?.autoDownloads = nil
         navigationOwner?.prepareNavigation(to: URL)
+        steps.ownLoad = true
         return requested(super.loadFileURL(URL, allowingReadAccessTo: readAccessURL))
     }
 
     package override func loadHTMLString(_ string: String, baseURL: URL?) -> WKNavigation? {
         navigationOwner?.prepareNavigation(to: baseURL ?? URL(string: "about:blank"))
         // Vane's own HTML (error pages, blank pages) is never re-issued by Act as Chrome.
+        steps.ownLoad = true
         return requested(super.loadHTMLString(string, baseURL: baseURL), own: false)
     }
 
     package override func loadSimulatedRequest(_ request: URLRequest, responseHTML string: String) -> WKNavigation {
         navigationOwner?.prepareNavigation(to: request.url)
+        steps.ownLoad = true
         let navigation = super.loadSimulatedRequest(request, responseHTML: string)
         // Error pages and the HTTPS-only interstitial: re-issuing one as a real load would
         // fail again, show the page again, and loop.
@@ -135,29 +139,37 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         Reader.exit(navigationOwner)
     }
 
+    package let steps = BackForwardSteps()
+
     package override func goBack() -> WKNavigation? {
-        leaveReader(for: backForwardList.backItem)
-        navigationOwner?.prepareNavigation(to: backForwardList.backItem?.url)
-        return requested(super.goBack(), own: false)
+        steps.target(back: true, in: backForwardList).flatMap { go(to: $0) }
     }
 
     package override func goForward() -> WKNavigation? {
-        leaveReader(for: backForwardList.forwardItem)
-        navigationOwner?.prepareNavigation(to: backForwardList.forwardItem?.url)
-        return requested(super.goForward(), own: false)
+        steps.target(back: false, in: backForwardList).flatMap { go(to: $0) }
     }
 
+    /// As Chrome's buttons: on whenever there is an entry, for its menu, even one Back passes over.
+    package override var canGoBack: Bool { !entries(back: true).isEmpty }
+    package override var canGoForward: Bool { !entries(back: false).isEmpty }
+    /// `backList` or `forwardList`, with the entries WebKit leaves out.
+    package func entries(back: Bool) -> [WKBackForwardListItem] { steps.all(back: back, in: backForwardList) }
+
     package override func go(to item: WKBackForwardListItem) -> WKNavigation? {
+        steps.going(to: item)
         leaveReader(for: item)
         navigationOwner?.prepareNavigation(to: item.url)
         return requested(super.go(to: item), own: false)
     }
 
-    /// WebKit's swipe is about to go to `item` by itself, past the overrides above.
-    func willSwipe(to item: WKBackForwardListItem) {
+    /// WebKit's swipe is about to go to `item` by itself, past the overrides above. False when
+    /// it is the wrong entry: that step is refused, and the right one taken through `go(to:)`.
+    func willSwipe(to item: WKBackForwardListItem) -> Bool {
+        guard steps.swiping(to: item, in: backForwardList) else { return false }
         leaveReader(for: item)
         // No target: an in-page step never commits, so nothing would release the guard.
         navigationOwner?.prepareNavigation(to: nil)
+        return true
     }
 
     static let messageName = "vanelinkcontext"
@@ -1336,10 +1348,10 @@ package struct TitleReveal: Equatable, Sendable {
                 }
             },
             web.observe(\.canGoBack, options: [.new]) { [weak self] w, _ in
-                MainActor.assumeIsolated { if self?.existingWeb === w { self?.canGoBack = w.canGoBack } }
+                MainActor.assumeIsolated { if self?.existingWeb === w { self?.stepsChanged(in: w) } }
             },
             web.observe(\.canGoForward, options: [.new]) { [weak self] w, _ in
-                MainActor.assumeIsolated { if self?.existingWeb === w { self?.canGoForward = w.canGoForward } }
+                MainActor.assumeIsolated { if self?.existingWeb === w { self?.stepsChanged(in: w) } }
             },
             web.observe(\.fullscreenState, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
@@ -1631,6 +1643,7 @@ package struct TitleReveal: Equatable, Sendable {
 
     private func showCommitted(_ w: WKWebView, sameDocument: Bool = false) {
         if !sameDocument || w.url != committedURL { noteExtensionCommit(sameDocument: sameDocument) }
+        stepsChanged(in: w)
         committedURL = w.url
         Session.dirty = true   // not published, and `address` skips while the bar is edited
         if committedURL != nil { initialRequestedURL = nil }
@@ -1671,7 +1684,7 @@ package struct TitleReveal: Equatable, Sendable {
     fileprivate func reconcileIdleDocument(in w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended, provisional, !loading, !w.isLoading else { return }
         let expected = w.url, generation = navigationState.policyGeneration
-        w.evaluateJavaScript("location.href", in: nil, in: PageFocus.world) { [weak self, weak w] result in
+        w.evaluateQuietly("location.href", in: PageFocus.world) { [weak self, weak w] result in
             guard let self, let w, self.existingWeb === w, !self.tornDown, !self.suspended,
                   self.provisional, !self.loading, !w.isLoading, w.url == expected,
                   self.navigationState.policyGeneration == generation,
@@ -2255,10 +2268,10 @@ package struct TitleReveal: Equatable, Sendable {
         let nonce = Tab.passwordFrameNonce()
         if passwordFrameWaiters.count >= 4 { passwordFrameWaiters.removeAll() }
         passwordFrameWaiters[nonce] = (frame, then)
-        page.evaluateJavaScript(Autofill.armPlacementJS(nonce: nonce), in: nil, in: Autofill.world) { [weak self, weak page] result in
+        page.evaluateQuietly(Autofill.armPlacementJS(nonce: nonce), in: Autofill.world) { [weak self, weak page] result in
             guard let self, let page, self.existingWeb === page, self.passwordFrameWaiters[nonce] != nil,
                   case .success(let armed) = result, armed as? Bool == true else { return }
-            page.evaluateJavaScript(Autofill.locateJS(nonce: nonce), in: frame.info, in: Autofill.world, completionHandler: nil)
+            page.evaluateQuietly(Autofill.locateJS(nonce: nonce), frame: frame.info, in: Autofill.world) { _ in }
         }
     }
 
@@ -2302,8 +2315,8 @@ package struct TitleReveal: Equatable, Sendable {
         // Capture a concrete target before reading any secret or opening the chooser.
         guard let target else {
             let page = web, pageURL = page.url, document = readingDocumentGeneration
-            page.evaluateJavaScript("window.__vaneAnchor && window.__vaneAnchor()",
-                                    in: nil, in: Autofill.world) { [weak self, weak page] result in
+            page.evaluateQuietly("window.__vaneAnchor && window.__vaneAnchor()",
+                                 in: Autofill.world) { [weak self, weak page] result in
                 guard let self, let page, self.existingWeb === page, page.url == pageURL,
                       self.readingDocumentGeneration == document else { return }
                 guard case let .success(value) = result, let raw = value as? String,
@@ -2339,8 +2352,8 @@ package struct TitleReveal: Equatable, Sendable {
             if automatic { return }
             let page = self.web, pageURL = page.url, document = self.readingDocumentGeneration
             let request = self.passwordReadRequest
-            page.evaluateJavaScript(Autofill.anchorJS(target: target),
-                                   in: nil, in: Autofill.world) { [weak self, weak page] result in
+            page.evaluateQuietly(Autofill.anchorJS(target: target),
+                                 in: Autofill.world) { [weak self, weak page] result in
                 guard case let .success(value) = result, let raw = value as? String,
                       let json = raw.data(using: .utf8),
                       let rect = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
@@ -2391,8 +2404,8 @@ package struct TitleReveal: Equatable, Sendable {
         if let continuation, !permitsPasswordContinuation(continuation, origin: login.origin, account: login.account) { return }
         guard let target else {
             let page = web, pageURL = page.url, document = readingDocumentGeneration
-            page.evaluateJavaScript("window.__vaneAnchor && window.__vaneAnchor()",
-                                    in: nil, in: Autofill.world) { [weak self, weak page] result in
+            page.evaluateQuietly("window.__vaneAnchor && window.__vaneAnchor()",
+                                 in: Autofill.world) { [weak self, weak page] result in
                 guard let self, let page, self.existingWeb === page, page.url == pageURL,
                       self.readingDocumentGeneration == document,
                       case let .success(value) = result, let raw = value as? String,
@@ -2714,6 +2727,7 @@ package struct TitleReveal: Equatable, Sendable {
                               detail: "viewOwned=\(w === existingWeb), tornDown=\(tornDown), suspended=\(suspended)")
         #endif
         guard w === existingWeb, !tornDown, !suspended else { return }
+        (w as? LinkContextWebView)?.steps.started()
         guard navigationState.begin(navigation) else { return }
         DiagnosticLog.shared.record(.navigationStarted, isPrivate: isPrivate)
         #if DEBUG
@@ -2795,6 +2809,7 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         // Only the current navigation's failure means nothing is pending: a superseded
         // load fails after its replacement was allowed.
+        if ownsNavigation(navigation, in: w) { (w as? LinkContextWebView)?.steps.ownLoad = false }
         guard ownsNavigation(navigation, in: w) else {
             // Stop had retired it already. Only now has WebKit's url fallen back as well.
             if w === existingWeb, let navigation, navigation === stoppedLoad {
@@ -3032,6 +3047,7 @@ package struct TitleReveal: Equatable, Sendable {
         recordNavigationStage("commit-received", navigation: navigation,
                               detail: "owned=\(ownsNavigation(navigation, in: w))")
         #endif
+        if w === existingWeb { (w as? LinkContextWebView)?.steps.committed(in: w.backForwardList) }
         guard ownsNavigation(navigation, in: w) else { return }
         cancelPasswordRead()
         if navigationState.simulated !== navigation {
@@ -3640,7 +3656,11 @@ package struct TitleReveal: Equatable, Sendable {
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
         if m.name == ChromeWebStorePage.messageName { ExtensionHooks.storeInstallMessage(m, self); return }
         if m.name == SiteBoostScripts.messageName { ReaderHooks.boostMessage(m, self); return }
-        if m.name == UserInput.messageName { userInputAt = .now; return }
+        if m.name == UserInput.messageName {
+            userInputAt = .now
+            (currentWeb as? LinkContextWebView)?.steps.input()
+            return
+        }
         if DevicesHooks.gesture(m, self) { return }
         if m.name == LinkContextWebView.messageName {
             guard let linkView = existingWeb as? LinkContextWebView else { return }
