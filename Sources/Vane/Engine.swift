@@ -3157,6 +3157,10 @@ package struct TitleReveal: Equatable, Sendable {
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         webView(w, decidePolicyFor: navigationAction) { [weak self] policy in
+            if policy == .allow, navigationAction.targetFrame?.isMainFrame == true {
+                (w as? LinkContextWebView)?.steps.returning =
+                    [.backForward, .reload, .formResubmitted].contains(navigationAction.navigationType)
+            }
             // Before the next site's first request, redirects included.
             // ponytail: a download from another host ends it too; this can't tell it from a page yet.
             if policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let self,
@@ -3205,9 +3209,6 @@ package struct TitleReveal: Equatable, Sendable {
         let policyHandler = decisionHandler
         #endif
         guard w === existingWeb, !tornDown, !suspended else { policyHandler(.cancel); return }
-        if navigationAction.targetFrame?.isMainFrame == true {
-            (w as? LinkContextWebView)?.steps.returning = [.backForward, .reload].contains(navigationAction.navigationType)
-        }
         // The address stops following WebKit's url from the moment a main-frame load is
         // allowed: a cross-site load that swaps processes publishes its destination as the
         // url before didStartProvisionalNavigation arrives.

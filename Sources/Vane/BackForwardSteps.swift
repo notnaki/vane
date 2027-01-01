@@ -76,7 +76,7 @@ import WebKit
         defer { returning = false }
         used = false; ownLoad = false
         guard let here = position(in: list) else { document = UUID(); return }
-        if entries[here].item === added || !returning { entries[here].document = UUID() }
+        if entries[here].item === added || !returning { entries[here] = Entry(item: entries[here].item, document: UUID()) }
         document = entries[here].document
     }
 
