@@ -7,6 +7,15 @@ import XCTest
 /// the answer has to open in.
 @MainActor final class InstantLinksPaletteTests: XCTestCase {
     func testShiftReturnInANewTabOpensTheAnswerInThatTab() async throws {
+        try await shiftReturnOpensTheAnswer(overAPage: false)
+    }
+
+    /// Closing over a page, the bar took itself for reopened and lost what was typed: an empty "New Tab".
+    func testShiftReturnOverAPageLooksUpWhatWasTyped() async throws {
+        try await shiftReturnOpensTheAnswer(overAPage: true)
+    }
+
+    private func shiftReturnOpensTheAnswer(overAPage: Bool) async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let answer = URL(string: "http://127.0.0.1:2/answer")!
@@ -19,12 +28,20 @@ import XCTest
             return answer
         }
         let store = TabStore(profileID: UUID(), session: [])
+        let page = overAPage ? store.newBlankTab() : nil
         store.palette = .newTab
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
                               backing: .buffered, defer: true)   // never ordered in
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: BrowserPaletteOverlay()
+        // As in the app: the sidebar under the bar, each in a host of its own.
+        let root = NSView(frame: window.frame)
+        let content = BrowserHostingView(rootView: BrowserWindow(presentsPalette: false)
             .environmentObject(store).environmentObject(ProfileManager.shared))
+        content.store = store
+        let overlay = NSHostingView(rootView: BrowserPaletteOverlay()
+            .environmentObject(store).environmentObject(ProfileManager.shared))
+        for host in [content, overlay] as [NSView] { host.frame = root.bounds; root.addSubview(host) }
+        window.contentView = root
         defer {
             window.contentView = nil
             for tab in store.everyTab { tab.tearDown() }
@@ -34,7 +51,7 @@ import XCTest
         func fields(_ view: NSView) -> [NSTextField] {
             ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
         }
-        func bar() -> NSTextField? { fields(window.contentView!).first { $0.delegate is CommandField.Coordinator } }
+        func bar() -> NSTextField? { fields(overlay).first { $0.delegate is CommandField.Coordinator } }
         for _ in 0..<250 where bar() == nil { try await Task.sleep(for: .milliseconds(20)) }
         let field = try XCTUnwrap(bar())
         let coordinator = try XCTUnwrap(field.delegate as? CommandField.Coordinator)
@@ -43,6 +60,7 @@ import XCTest
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(coordinator.parent.onKey(.shiftEnter))
         let made = try XCTUnwrap(store.active)
+        XCTAssertFalse(made === page)
         // Until the answer comes the tab says what it is doing, rather than sit there as "New Tab".
         XCTAssertTrue(made.loading)
         XCTAssertEqual(made.title, "swift docs")
@@ -50,7 +68,7 @@ import XCTest
         for _ in 0..<250 where made.currentURL == nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(TidyTitles.realTitle(made.title, at: made.currentURL), "the search is not the page's name")
         XCTAssertEqual(asked, ["swift docs"])
-        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertEqual(store.tabs.count, overAPage ? 2 : 1)
         XCTAssertEqual(made.currentURL, answer)
     }
 

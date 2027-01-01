@@ -328,8 +328,11 @@ import XCTest
         let (_, draft) = try await backgroundFixture()
         let (_, clean) = try await backgroundFixture()
         try await edit(draft, "field.value='draft'")
-        Suspension.relieve(critical: true)
-        try await compatibilityWait { clean.suspended }
+        // A page's report landing mid-check defers it, and the app asks again later. So does this.
+        try await compatibilityWait {
+            Suspension.relieve(critical: true)
+            return clean.suspended
+        }
         await expectDraft(draft, true)
         XCTAssertFalse(draft.suspended)
         let value = try await draft.web.evaluateJavaScript("field.value") as? String

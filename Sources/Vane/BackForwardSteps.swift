@@ -158,14 +158,16 @@ extension WKWebView {
 
     package func callQuietly(_ body: String, arguments: [String: Any] = [:], frame: WKFrameInfo? = nil, in world: WKContentWorld,
                              completionHandler: @escaping QuietReply) {
-        let quiet = NSSelectorFromString("_callAsyncJavaScript:arguments:inFrame:inContentWorld:withUserGesture:completionHandler:")
+        // Not `_callAsyncJavaScript:…withUserGesture:…`: macOS 26 has no such call, and the public one
+        // used in its place cleared the click. This is what both end in, on 26 and 27.
+        let quiet = NSSelectorFromString("_evaluateJavaScript:asAsyncFunction:withSourceURL:withArguments:forceUserGesture:inFrame:inWorld:completionHandler:")
         guard responds(to: quiet), let method = method(for: quiet) else {
             callAsyncJavaScript(body, arguments: arguments, in: frame, in: world, completionHandler: completionHandler)
             return
         }
-        typealias Call = @convention(c) (WKWebView, Selector, NSString, NSDictionary, WKFrameInfo?, WKContentWorld, Bool,
+        typealias Call = @convention(c) (WKWebView, Selector, NSString, Bool, NSURL?, NSDictionary, Bool, WKFrameInfo?, WKContentWorld,
                                          @escaping @convention(block) (Any?, NSError?) -> Void) -> Void
-        unsafeBitCast(method, to: Call.self)(self, quiet, body as NSString, arguments as NSDictionary, frame, world, false) {
+        unsafeBitCast(method, to: Call.self)(self, quiet, body as NSString, true, nil, arguments as NSDictionary, false, frame, world) {
             Self.reply($0, $1, to: completionHandler)
         }
     }
