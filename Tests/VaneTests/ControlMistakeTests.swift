@@ -125,6 +125,7 @@ final class ControlMistakeTests: XCTestCase {
         let me = "/Applications/Vane.app/Contents/Helpers/vane", link = home + "/.local/bin/vane"
         let general = home + "/.agents/skills/vane/SKILL.md", claude = home + "/.claude/skills/vane/SKILL.md"
 
+        XCTAssertNoThrow(try CLI.checkFits(CLI.parse(["install", "--check"])), "what the button asks first")
         XCTAssertEqual(CLI.installed(home: home, me: me), .missing)
         XCTAssertEqual(try CLI.install(home: home, me: me), [link, general])
         XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link), me)

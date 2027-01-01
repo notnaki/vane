@@ -57,7 +57,7 @@ enum CLI {
                                           "--feed", "--prs", "--issues", "--from", "--count", "--at"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
-                                           "--no-snapshot", "--urls", "--all", "--new", "--cancel",
+                                           "--no-snapshot", "--urls", "--all", "--new", "--cancel", "--check",
                                            "--idle", "--gone", "--version",
                                            "--load"]  // `wait --load`: agent-browser's spelling of the default
 
