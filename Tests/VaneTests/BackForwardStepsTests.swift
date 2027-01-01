@@ -47,13 +47,14 @@ import XCTest
         try await compatibilityWait(line: line) { !self.web.isLoading && self.web.url?.path == path && self.tab.address.hasSuffix(path) }
     }
 
-    private func click() throws {
+    /// `between` runs after the press and before the release, as on a Mac too busy to keep up.
+    private func click(between: () -> Void = {}) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: 200, y: 200), modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+            if type == .leftMouseDown { web.mouseDown(with: event); between() } else { web.mouseUp(with: event) }
         }
     }
 
@@ -85,6 +86,28 @@ import XCTest
         for path in ["/app", "/one", "/two"] {
             tab.forward(); try await arrive(path)
         }
+    }
+
+    /// A check that lands between the press and the release: the click is still the user's.
+    func testAQuietCheckInTheMiddleOfAClickLeavesIt() async throws {
+        try await open()
+        try click(); try await arrive("/app")
+        let checks: [(path: String, ask: (@escaping WKWebView.QuietReply) -> Void)] = [
+            ("/one", { self.web.evaluateQuietly("1", in: .defaultClient, completionHandler: $0) }),
+            ("/two", { self.web.callQuietly("return value", arguments: ["value": 1], in: .defaultClient, completionHandler: $0) }),
+        ]
+        for (path, ask) in checks {
+            var answer: Int?, answered = false
+            try click {
+                ask { answer = (try? $0.get()) as? Int; answered = true }
+                let limit = Date().addingTimeInterval(4)
+                while !answered, Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+            }
+            XCTAssertEqual(answer, 1)
+            try await arrive(path)
+        }
+        let active = try await web.evaluateJavaScript("active.join()") as? String
+        XCTAssertEqual(active, "true,true")
     }
 
     /// Entries a page added by itself, with no input, are passed over: a site can't trap Back.
