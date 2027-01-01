@@ -7,7 +7,6 @@ struct Onboarding: View {
     @Environment(Browser.self) private var browser
     @Environment(Sync.self) private var sync
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let done: () -> Void
     @State private var step = Step.welcome
     @State private var color: String?
@@ -36,7 +35,7 @@ struct Onboarding: View {
             ScrollView {
                 content
                     .id(step)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                    .transition(.opacity.combined(with: .offset(y: 10)))
                     .frame(maxWidth: 420)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 28)
@@ -50,7 +49,7 @@ struct Onboarding: View {
         .foregroundStyle(ink)
         .background(paper.ignoresSafeArea())
         .tint(ink)
-        .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.55)) { appeared = true } }
+        .onAppear { withAnimation(.easeOut(duration: 0.55)) { appeared = true } }
         // Continue stays under VoiceOver's finger while the step above it changes: read the new one.
         .onChange(of: step) { heard = step; position.scrollTo(edge: .top) }
     }
@@ -87,12 +86,12 @@ struct Onboarding: View {
                     .font(.system(size: welcomeSize, weight: .medium)).tracking(-0.9).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 10)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.5).delay(0.08), value: appeared)
+                    .animation(.easeOut(duration: 0.5).delay(0.08), value: appeared)
                 Button("Make yourself at home") { move(.theme) }
                     .buttonStyle(Ink(primary: true, ink: ink, paper: paper, surface: surface, line: line))
                     .padding(.top, 8)
                     .opacity(appeared ? 1 : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.4).delay(0.16), value: appeared)
+                    .animation(.easeOut(duration: 0.4).delay(0.16), value: appeared)
             }
             .padding(.vertical, 40)
         case .theme:
@@ -152,7 +151,7 @@ struct Onboarding: View {
                     }
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: sync.problem)
+            .animation(.easeOut(duration: 0.3), value: sync.problem)
         case .ready:
             VStack(spacing: 24) {
                 Image(systemName: "checkmark").font(.system(size: 26, weight: .light))
@@ -235,7 +234,7 @@ struct Onboarding: View {
             // Spent on this Space: after iCloud is on, the first one may be a Mac's.
             color = nil
         }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { step = next }
+        withAnimation(.easeInOut(duration: 0.22)) { step = next }
     }
 
     private func finish() { done() }
