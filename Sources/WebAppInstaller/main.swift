@@ -51,9 +51,10 @@ final class WebAppInstaller: NSObject, NSXPCListenerDelegate, VaneWebAppInstalli
         }
     }
 
-    func agentTools(install: Bool, withReply reply: @escaping @Sendable (String?, String?) -> Void) {
-        let answer = WebAppBundle.agentTools(in: host, install: install)
-        reply(answer.state, answer.error)
+    func agentTools(install: Bool, claudeCode: Bool, others: Bool,
+                    withReply reply: @escaping @Sendable (String?, String?) -> Void) {
+        let answer = WebAppBundle.agentTools(in: host, install: install ? (claudeCode, others) : nil)
+        reply(answer.line, answer.error)
     }
 }
 

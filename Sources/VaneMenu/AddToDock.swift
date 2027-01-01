@@ -165,13 +165,14 @@ import WebKit
 
     /// Settings' Install button for the `vane` command and the agents' skill: the same service
     /// does it, as the sandbox keeps Vane itself out of those folders.
-    static func agentTools(install: Bool) async -> (state: ControlHooks.AgentTools?, error: String?) {
+    static func agentTools(install: Set<ControlHooks.AgentTools.Agent>?) async -> (tools: ControlHooks.AgentTools?, error: String?) {
         // Run from where it was downloaded to, Vane is at a path that is gone tomorrow.
         guard !Bundle.main.bundlePath.contains("/AppTranslocation/") else { return (nil, "move Vane to the Applications folder and open it from there.") }
-        let (word, _, error) = await askInstaller { installer, answer in
-            installer.agentTools(install: install) { answer(($0, nil, $1)) }
+        let (line, _, error) = await askInstaller { installer, answer in
+            installer.agentTools(install: install != nil, claudeCode: install?.contains(.claudeCode) == true,
+                                 others: install?.contains(.others) == true) { answer(($0, nil, $1)) }
         }
-        return (word.flatMap(ControlHooks.AgentTools.init), error)
+        return (line.flatMap { ControlHooks.AgentTools($0) }, error)
     }
 
     private typealias Answer = (String?, String?, String?)

@@ -17,27 +17,33 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
   it needs the switch too). Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
   Opening one can take the keyboard from the app you are typing in, like any app that opens.
 
-<img src="images/install-agents.webp" width="700" alt="Settings, Advanced, Developer: the Install button beside Command and skill for agents, below the Allow agents to control Vane switch">
+<img src="images/install-agents.webp" width="700" alt="Settings, Advanced, Developer: Command and skill for agents, opened to show a tick for Claude Code and one for Codex and other agents, with the Install button beside it">
 
 Then put the command in place and give your agents the skill: click **Install** beside
-**Command and skill for agents**, just below that switch. It says **Installed** once both are there,
-and **Update** when one part is missing or not this Vane's: a newer Vane has a newer skill, you moved Vane,
-or Claude Code came to this Mac since. From a terminal:
+**Command and skill for agents**, just below that switch. To choose who gets the skill, click the row
+first and tick them. It says **Installed** once everything is there, and **Update** when your ticks changed
+or a part isn't this Vane's: a newer Vane has a newer skill, or you moved Vane. From a terminal:
 
 ```sh
-/Applications/Vane.app/Contents/Helpers/vane install              # the same as the button
-vane install --check                                             # installed, outdated or missing
+/Applications/Vane.app/Contents/Helpers/vane install              # the command, and the skill for the agents here
+vane install --only claude-code                                  # the same as ticking only Claude Code
+vane install --check                                             # installed, outdated or missing, and for whom
 ```
 
-| What | Where |
-| --- | --- |
-| The command, a link into Vane.app | `~/.local/bin/vane` |
-| The skill for Codex and other agents | `~/.agents/skills/vane/SKILL.md` |
-| The skill for Claude Code, if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` |
+| What | Where | `--only` |
+| --- | --- | --- |
+| The command, a link into Vane.app | `~/.local/bin/vane` | always |
+| The skill for Claude Code, ticked at first if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` | `claude-code` |
+| The skill for Codex and other agents, ticked at first | `~/.agents/skills/vane/SKILL.md` | `general` |
+
+Codex, Cursor, Copilot, Antigravity and OpenCode all read that last folder, so they get the skill together;
+some, like OpenCode, read Claude Code's as well. `--only claude-code,general` is both and `--only none` neither.
+Vane's skill is taken away from an agent you leave out, and a later `vane install` keeps to your choice.
 
 Another program's `~/.local/bin/vane` and another skill called `vane` are left alone, and the answer
-names them. Updating replaces Vane's own skill, with any changes you made to it (one whose description you
-changed counts as another skill). To take it all off again, delete what the table lists. Agents find the command there
+names them. Updating replaces Vane's own skill, and leaving an agent out deletes it, with any changes you made
+to it (one whose description you changed counts as another skill). To take it all off again, untick both, click
+**Update**, and delete the command. Agents find the command there
 by themselves; to type `vane` yourself, `~/.local/bin` must be on your `PATH`. One part at a time:
 `vane install-cli`, `vane skills install --target claude-code|codex|general` (`--project` puts
 the skill in the current folder instead) and `vane skills get`, which prints it.

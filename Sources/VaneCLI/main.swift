@@ -59,10 +59,10 @@ case "skills":
         } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
     default: fail("vane skills get | vane skills install --target claude-code|codex|general [--project]", 1)
     }
-case "install" where arguments.has("--check"): say(CLI.installed(home: home).rawValue); exit(0)
+case "install" where arguments.has("--check"): say(CLI.installed(home: home).line); exit(0)
 case "install", "install-cli":
     do {
-        say(try (arguments.positional.first == "install" ? CLI.install(home: home) : [CLI.installCLI(home: home)]).joined(separator: "\n"))
+        say(try (arguments.positional.first == "install" ? CLI.install(home: home, only: arguments.value("--only").map { try CLI.agents(named: $0) }) : [CLI.installCLI(home: home)]).joined(separator: "\n"))
         if !(environment["PATH"] ?? "").split(separator: ":").contains(Substring(home + "/.local/bin")) {
             say("add ~/.local/bin to your PATH to run `vane` by name")
         }

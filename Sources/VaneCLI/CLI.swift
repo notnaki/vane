@@ -53,7 +53,7 @@ enum CLI {
 
     static let valueFlags: Set<String> = ["--space", "--data-dir", "--max", "--tab", "--selector", "--depth", "--url",
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
-                                          "--target", "-p", "--folder", "--filter", "--fps",
+                                          "--target", "--only", "-p", "--folder", "--filter", "--fps",
                                           "--feed", "--prs", "--issues", "--from", "--count", "--at"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
@@ -219,7 +219,7 @@ enum CLI {
         "browse record": (1, ["--fps", "-o"]),
         // Run by the client itself (main.swift).
         "batch": (.max, browseCommon), "script": (1, []), "events": (.max, ["--count", "--timeout"]),
-        "on": (.max, ["--count", "--timeout"]), "hooks": (.max, []), "skills": (1, ["--target", "--project"]), "install-cli": (0, []), "install": (0, ["--check"]),
+        "on": (.max, ["--count", "--timeout"]), "hooks": (.max, []), "skills": (1, ["--target", "--project"]), "install-cli": (0, []), "install": (0, ["--check", "--only"]),
     ]
     /// Commands that only read, whose long answers `--from` reads on in: one that acts would act again.
     private static let resumable: Set<String> = ["tabs", "browse read", "browse text", "browse snapshot", "browse get", "browse find",
@@ -230,6 +230,7 @@ enum CLI {
     /// What a word too many was likely meant as.
     private static let instead: [String: String] = [
         "close": "it takes one tab at a time", "activate": "it takes one tab or Space",
+        "install": "name the agents with --only claude-code,general",
         "browse screenshot": "name the file with -o FILE and an element with --el SEL", "browse pdf": "name the file with -o FILE",
         "browse wait": "say what for: --text T, --selector S, --url GLOB, --idle, or --timeout SECONDS at most; to pause, use sleep",
         "browse read": "`vane browse text SEL` reads one element", "browse snapshot": "one element's is --selector SEL",
@@ -253,6 +254,7 @@ enum CLI {
             .subtracting(resumable.contains(name) ? ["--from"] : []).min() {
             throw Failure.refused("vane \(name) has no \(odd) option (`vane help \(name)` lists its own)")
         }
+        if name == "install", a.has("--check"), a.value("--only") != nil { throw Failure.refused("--check only looks; leave out --only") }
     }
 
     /// The option or command `word` was likely meant as, at most two letters off.
@@ -861,11 +863,25 @@ enum CLI {
     /// Where this binary is, inside Vane.app.
     static var me: String? { Bundle.main.executableURL?.resolvingSymlinksInPath().path }
 
-    enum Installed: String { case installed, outdated, missing }
+    /// How `vane install` left things: the agents are those with Vane's skill, or while nothing is in
+    /// place those who would get it. `line` is what `--check` prints and Settings reads.
+    struct Installed {
+        enum State: String { case installed, outdated, missing }
+        var state: State, agents: [String]
+        var line: String { "\(state.rawValue): " + (agents.isEmpty ? "no agents" : agents.joined(separator: ", ")) }
+    }
 
-    /// The agents to teach: any that read ~/.agents, and Claude Code where it is used.
-    private static func agents(home: String) -> [String] {
-        ["general"] + (FileManager.default.fileExists(atPath: home + "/.claude") ? ["claude-code"] : [])
+    /// Who a skill can go to: any agent that reads ~/.agents (Codex, Cursor, Copilot…), and Claude Code, which reads only its own.
+    private static let targets = ["general", "claude-code"]
+    /// `--only claude-code,general`, or `none`.
+    static func agents(named list: String) throws -> [String] {
+        let names = list.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        if names == ["none"] { return [] }
+        let chosen = names.map { $0 == "codex" ? "general" : $0 }
+        guard chosen.allSatisfy(targets.contains) else {
+            throw Failure.refused("--only claude-code, general (Codex and other agents), both with a comma between, or none")
+        }
+        return targets.filter(chosen.contains)
     }
     private static func skillFolder(_ target: String) -> String? {
         switch target {
@@ -885,18 +901,44 @@ enum CLI {
         throw Failure.refused("\(file) isn't the skill Vane wrote, or its description was changed; move it out of the way first")
     }
 
+    /// Where `path` really is, through any links; of one that isn't there yet, as much as there is.
+    private static func real(_ path: String) -> String {
+        if let found = realpath(path, nil) { defer { free(found) }; return String(cString: found) }
+        let path = path as NSString
+        return path.length < 2 ? path as String : real(path.deletingLastPathComponent) + "/" + path.lastPathComponent
+    }
+
     /// `vane install`: the command and the skill at once, with nothing written when either is refused. Settings' Install button runs it too.
-    static func install(home: String, me: String? = me) throws -> [String] {
-        for folder in agents(home: home).compactMap(skillFolder) { try refuseAnotherSkill("\(home)/\(folder)") }
-        return try [installCLI(home: home, me: me)] + agents(home: home).map { try installSkill(target: $0, project: false, home: home, cwd: home) }
+    /// With `only`, exactly those agents have Vane's skill afterwards; without, those who had it, or at first those who are here.
+    static func install(home: String, only: [String]? = nil, me: String? = me) throws -> [String] {
+        func folder(_ target: String) -> String { "\(home)/\(skillFolder(target) ?? "")" }
+        let had = installed(home: home, me: me).agents
+        let chosen = only ?? (had.isEmpty ? found(home: home) : had), dropped = targets.filter { !chosen.contains($0) }
+        for target in chosen { try refuseAnotherSkill(folder(target)) }
+        if only != nil, let one = chosen.first, let other = dropped.first, real(folder(one)) == real(folder(other)) {
+            throw Failure.refused("\(folder(one)) and \(folder(other)) are the same folder on this Mac, so these agents get the skill together or not at all")
+        }
+        var done = try [installCLI(home: home, me: me)] + chosen.map { try installSkill(target: $0, project: false, home: home, cwd: home) }
+        for file in dropped.map({ folder($0) + "/SKILL.md" }) where (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) == true {
+            try FileManager.default.removeItem(atPath: file)
+            rmdir((file as NSString).deletingLastPathComponent)  // only when nothing else is in it
+            done.append("removed " + file)
+        }
+        return done
+    }
+    private static func found(home: String) -> [String] {
+        targets.filter { $0 == "general" || FileManager.default.fileExists(atPath: home + "/.claude") }
     }
 
     /// `vane install --check`: whether the link leads to this Vane and the skills are its own.
     static func installed(home: String, me: String? = me) -> Installed {
         let link = try? FileManager.default.destinationOfSymbolicLink(atPath: home + "/.local/bin/vane")
-        let skills = agents(home: home).compactMap(skillFolder).map { try? String(contentsOfFile: "\(home)/\($0)/SKILL.md", encoding: .utf8) }
-        if link != nil, link == me, skills.allSatisfy({ $0 == Skill.text }) { return .installed }
-        return link.map(isOurs) == true || skills.contains { $0.map(isOurSkill) == true } ? .outdated : .missing
+        let skills = targets.compactMap { target in
+            skillFolder(target).flatMap { try? String(contentsOfFile: "\(home)/\($0)/SKILL.md", encoding: .utf8) }.map { (target, $0) }
+        }.filter { isOurSkill($0.1) }
+        if link != nil, link == me, skills.allSatisfy({ $0.1 == Skill.text }) { return Installed(state: .installed, agents: skills.map(\.0)) }
+        if link.map(isOurs) != true, skills.isEmpty { return Installed(state: .missing, agents: found(home: home)) }
+        return Installed(state: .outdated, agents: skills.map(\.0))
     }
 
     /// `~/.local/bin/vane` → this binary inside Vane.app.
@@ -980,8 +1022,10 @@ enum CLI {
           selectors: @e3 (snapshot ref), CSS, text=…, role=button[name="…"], xpath=…
 
         setup:
-          install [--check]            (both of the two below: the command, and the skill for the agents on this Mac;
-                                       --check only says installed, outdated or missing)
+          install [--only AGENTS]      (both of the two below: the command, and the skill for the agents on this Mac.
+                                       AGENTS: claude-code, general (Codex and others), both with a comma, or none;
+                                       Vane's skill is taken away from the rest)
+          install --check              (only looks: installed, outdated or missing, and for which agents)
           skills get                   skills install --target claude-code|codex|general [--project]
           install-cli                  (links ~/.local/bin/vane to this binary)
 

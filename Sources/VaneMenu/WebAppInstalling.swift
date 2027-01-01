@@ -25,10 +25,12 @@ import vane
     func install(_ request: [String: String], icon: Data,
                  withReply reply: @escaping @Sendable (String?, String?, String?) -> Void)
 
-    /// The `vane` command and the agents' skill (docs/CLI.md): `install` puts them in place,
-    /// otherwise it only looks. Replies with `vane install --check`'s word, or nil and an error
-    /// message. Takes no path, name or text: what goes where is the bundled `vane`'s own say.
-    func agentTools(install: Bool, withReply reply: @escaping @Sendable (String?, String?) -> Void)
+    /// The `vane` command and the agents' skill (docs/CLI.md): `install` puts them in place, with
+    /// the skill for exactly the agents said yes to; otherwise it only looks. Replies with
+    /// `vane install --check`'s line, or nil and an error message. Takes no path, name or text:
+    /// what goes where is the bundled `vane`'s own say.
+    func agentTools(install: Bool, claudeCode: Bool, others: Bool,
+                    withReply reply: @escaping @Sendable (String?, String?) -> Void)
 }
 
 package enum WebAppBundle {
@@ -51,10 +53,13 @@ package enum WebAppBundle {
     }
 
     /// Runs the `vane` inside `host`, which knows where its link and skills go.
-    static func agentTools(in host: URL, install: Bool) -> (state: String?, error: String?) {
+    static func agentTools(in host: URL, install: (claudeCode: Bool, others: Bool)?) -> (line: String?, error: String?) {
         let vane = host.appendingPathComponent("Contents/Helpers/vane").path
         do {
-            if install { try run(vane, ["install"]) }
+            if let install {
+                let agents = (install.others ? ["general"] : []) + (install.claudeCode ? ["claude-code"] : [])
+                try run(vane, ["install", "--only", agents.isEmpty ? "none" : agents.joined(separator: ",")])
+            }
             return (try run(vane, ["install", "--check"]).trimmingCharacters(in: .whitespacesAndNewlines), nil)
         } catch let failure as RunFailure {
             let message = failure.message.trimmingCharacters(in: .whitespacesAndNewlines)
