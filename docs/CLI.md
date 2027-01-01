@@ -222,7 +222,7 @@ What a person would notice on the page is said too, one line each:
 | is a site's check for robots | `this looks like the site's check for robots, not its page; …` |
 | has a dialog, a bar or another control lying over the button | `covered: "We use cookies" is on top of that button, …`, and no click is sent |
 | has something else there | `the click landed on …`, and whether that lies over the element or is a part of it |
-| has a button or a link in the row or item you named | `the click went beside button "Delete", which is in that element`; name the button to press it |
+| has a button or a link in the middle of the row or item you named | the click goes on the row's own words, and `the click went beside button "Delete", …` says so; without any words, `covered: …` and no click |
 | is too big to compare | `this page is too big to compare whole; …` |
 
 A question ends the wait as well, with its words: `a page dialog is showing: shop.example says:

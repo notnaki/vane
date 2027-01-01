@@ -250,10 +250,14 @@ import XCTest
         try await open("""
             <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">Mug
               <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
+            <div role=row tabindex=0 id=spoken onclick="document.title='spoken'" style="position:relative;display:flex;width:300px;height:40px">
+              <span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">Pick this one</span>
+              <span onclick="event.stopPropagation(); document.title='deleted'" style="width:60px">×</span><span style="width:40px">Mug</span>
+              <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
             <ul role=tree><li role=treeitem id=src onclick="document.title='src'"><span>src</span><ul>\(String(repeating: "<li role=treeitem onclick=\"event.stopPropagation(); document.title='file'\">file</li>", count: 8))</ul></li></ul>
             <div id=holder style="width:200px;height:40px"><button onclick="document.title='sent'" style="width:200px;height:40px">Send</button></div>
             """)
-        for (selector, word) in [("#row", "row"), ("#src", "src")] {
+        for (selector, word) in [("#row", "row"), ("#spoken", "spoken"), ("#src", "src")] {
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
@@ -275,6 +279,7 @@ import XCTest
             <ul role=tree style="width:120px"><li role=treeitem aria-expanded=false id=docs style="padding:6px"><a href="/docs" \(says("docs")) style="display:block">Docs</a><ul role=group hidden><li role=treeitem><a href="/a">A</a></li></ul></li></ul>
             <script>customElements.define('x-o', class extends HTMLElement { connectedCallback() { this.attachShadow({mode: 'open'}).innerHTML = '<div role=option aria-label=Slotted style="width:80px;padding:8px"><slot></slot></div>' } })</script>
             <x-o><button \(says("slotted")) style="width:80px">Slotted</button></x-o>
+            <div id=swatch style="cursor:pointer;width:120px;text-align:center"><svg width=120 height=8></svg><a href="/green" \(says("green")) style="display:block;height:60px">Green</a></div>
             <ul role=menu><li role=menuitem id=wide style="padding:8px"><a href="/help" \(says("help"))>Help</a></li></ul>
             <ul role=menu><li role=menuitem id=count style="padding:8px"><a href="/inbox" \(says("inbox"))>Inbox</a> <span>3</span></li></ul>
             <ul role=menu><li role=menuitem id=other style="padding:8px"><a href="/inbox" aria-label="Go to inbox" \(says("inbox"))>Inbox</a></li></ul>
@@ -282,7 +287,7 @@ import XCTest
             <div role=tablist><div role=tab id=tab style="width:300px" onclick="document.title='tab'">Inbox <button aria-label="Close tab" \(says("closed"))>×</button></div></div>
             <ul role=menu style="width:120px"><li role=menuitem id=off style="padding:8px"><button disabled style="width:100%">Delete</button></li></ul>
             """)
-        for (selector, word) in [("#mi", "settings"), ("#nav", "home"), ("#opt", "picked"), ("#docs", "docs"), ("role=menuitem[name=Settings]", "settings"), ("role=option[name=Slotted]", "slotted")] {
+        for (selector, word) in [("#mi", "settings"), ("#nav", "home"), ("#opt", "picked"), ("#docs", "docs"), ("#swatch", "green"), ("role=menuitem[name=Settings]", "settings"), ("role=option[name=Slotted]", "slotted")] {
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
@@ -297,17 +302,43 @@ import XCTest
         contains(try await refusal("click", ["selector": "#off"]).message, "that button is disabled")
     }
 
-    /// A tab's × is often a plain element with a listener: a click that makes way for the tab's link stays off it.
+    /// A tab's × is often a plain element with a listener, which nothing can tell: a click on the tab
+    /// or the item goes to the link that names it, and never looks for another spot.
     func testAClickOnATabNeverClosesIt() async throws {
-        for (label, cursor) in [("Nunc tincidunt", "pointer"), ("Tab 2", "pointer"), ("Nunc tincidunt", "default"), ("Tab 2", "default")] {
+        for label in ["Nunc tincidunt", "Tab 2"] {
             try await open("""
-                <ul role=tablist style="list-style:none;display:flex;padding:0"><li role=tab id=t style="padding:4px 2px"><a href="#one" role=presentation onclick="document.title='link'">\(label)</a>
-                <span id=x role=presentation style="display:inline-block;width:16px;height:16px;overflow:hidden;cursor:\(cursor)">Remove Tab</span></li></ul>
-                <script>document.title = ''; document.getElementById('x').addEventListener('click', () => document.title = 'closed')</script>
+                <style>ul { list-style: none; display: flex; padding: 0 } a { padding: 8px 12px }</style>
+                <ul role=tablist><li role=tab id=apart style="padding:4px 2px"><a href="#one" role=presentation>\(label)</a>
+                <span class=x role=presentation style="display:inline-block;width:16px;height:16px;overflow:hidden;cursor:pointer">Remove Tab</span></li></ul>
+                <ul role=tablist><li role=tab id=full style="display:flex;cursor:pointer"><a href="#one">\(label)</a><span class=x style="padding:8px">×</span></li></ul>
+                <ul role=tablist><li role=tab id=plain style="display:flex"><a href="#one">\(label)</a><span class=x style="padding:8px">×</span></li></ul>
+                <ul role=menu><li role=menuitem id=item style="display:flex"><a href="#one" style="padding-right:80px">\(label)</a><span class=x style="padding:8px">Remove</span></li></ul>
+                <script>for (const a of document.links) a.onclick = () => document.title = 'link'; for (const x of document.querySelectorAll('.x')) x.addEventListener('click', () => document.title = 'closed')</script>
                 """)
-            let text = try await run("click", ["selector": "#t"])
+            for selector in ["#apart", "#full", "#plain", "#item"] {
+                _ = try await page("document.title = ''")
+                let text = try await run("click", ["selector": selector])
+                let title = try await page("document.title")
+                XCTAssertEqual(title, "link", "\(label) \(selector)\n\(text)")
+            }
+        }
+    }
+
+    /// A tree item is clicked on its own words, whatever element they are in and whatever is open below it.
+    func testAClickOnATreeItemIsOnItsOwnWords() async throws {
+        let children = String(repeating: "<li role=treeitem class=it><div class=row><div class=label>leaf</div></div></li>", count: 6)
+        try await open("""
+            <style>ul { list-style: none; padding-left: 24px } .row { display: flex; padding: 4px } .label { width: 100% }</style>
+            <div role=tree style="width:120px"><div role=treeitem id=leaf style="display:flex;padding:0 0 4px"><span style="width:24px"></span><span id=words style="flex:1;cursor:pointer">parent 1</span></div></div>
+            <ul role=tree style="width:300px"><li role=treeitem aria-expanded=true id=open><div class=row id=head><div><svg width=10 height=10></svg></div><div class=label>Docs</div></div><ul role=group>\(children)</ul></li></ul>
+            <script>words.addEventListener('click', () => document.title = 'leaf'); head.addEventListener('click', () => document.title = 'docs')
+            for (const it of document.querySelectorAll('.it')) it.addEventListener('click', () => document.title = 'child')</script>
+            """)
+        for (selector, word) in [("#leaf", "leaf"), ("text=parent 1", "leaf"), ("#open", "docs"), ("text=Docs", "docs")] {
+            _ = try await page("document.title = ''")
+            let text = try await run("click", ["selector": selector])
             let title = try await page("document.title")
-            XCTAssertNotEqual(title, "closed", text)
+            XCTAssertEqual(title, word, "\(selector)\n\(text)")
         }
     }
 
@@ -315,16 +346,16 @@ import XCTest
     func testAClickOnAComponentPressesItsOwnButton() async throws {
         try await open("""
             <script>customElements.define('x-b', class extends HTMLElement { connectedCallback() {
-              this.attachShadow({mode: 'open'}).innerHTML = '<button style="border-radius:20px;width:120px;height:40px"><slot></slot></button>' } })</script>
-            <x-b id=save role=button style="display:inline-block;cursor:pointer" onclick="document.title = event.composedPath()[0].localName">Save</x-b>
+              this.attachShadow({mode: 'open'}).innerHTML = '<button style="border-radius:20px;width:120px;height:40px;cursor:pointer"><slot></slot></button>' } })</script>
+            <x-b class=b id=save role=button style="display:inline-block;cursor:pointer">Save</x-b> <x-b class=b id=send role=button style="display:inline-block"><span>Send</span></x-b>
+            <script>for (const b of document.querySelectorAll('.b')) b.addEventListener('click', e => document.title = e.composedPath().some(at => at.localName === 'button') ? b.id : 'missed')</script>
             """)
-        for selector in ["text=Save", "#save"] {
+        for (selector, word) in [("text=Save", "save"), ("#save", "save"), ("text=Send", "send"), ("#send", "send")] {
             _ = try await page("document.title = ''")
             let text = try await run("click", ["selector": selector])
             XCTAssertFalse(text.contains("beside"), text)
             let title = try await page("document.title")
-            XCTAssertNotEqual(title, "x-b", "the click missed the button in it")
-            XCTAssertNotEqual(title, "", selector)
+            XCTAssertEqual(title, word, selector)
         }
     }
 
@@ -344,17 +375,15 @@ import XCTest
                 <div role=option id=before\(i) class=pic style="\(tile)"><button \(press) style="\(at)">Delete</button></div>
                 <div role=option id=glyph\(i) class=icon style="\(tile)"><button \(press) style="\(at)">Delete</button></div>
                 <div role=option id=cat\(i) style="\(tile)"><div title="Cat.jpg" style="width:200px;height:100px"><button \(press) style="\(at)">Delete</button></div></div>
-                <div role=option id=span\(i) style="\(tile)">\(svg)<span \(press) style="\(at);cursor:pointer">x</span></div>
                 <div role=row tabindex=0 id=row\(i) style="\(tile)">\(svg)<button \(press) style="\(at)">Delete</button></div>
                 """ }.joined())
-        for name in ["photo", "named", "smile", "inbox", "ada", "before", "glyph", "cat", "span", "row"] {
-            for i in [0, 1] {
-                _ = try await run("click", ["selector": "#\(name)\(i)"])
-                let title = try await page("document.title")
-                XCTAssertNotEqual(title, "pressed", "#\(name)\(i)")
-                _ = try await page("document.title = ''")
-            }
+        for name in ["photo", "named", "smile", "inbox", "ada", "before", "glyph", "cat", "row"] {
+            _ = try await run("click", ["selector": "#\(name)0"])
+            // With no words of its own to click, it says what is in the way.
+            contains(try await refusal("click", ["selector": "#\(name)1"]).message, "is in the middle of that", "name it instead")
         }
+        let title = try await page("document.title")
+        XCTAssertNotEqual(title, "pressed")
     }
 
     /// Nor does a click on a row move a slider in it, or open a drop-down's menu, which would hold

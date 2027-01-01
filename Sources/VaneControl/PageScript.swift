@@ -402,29 +402,36 @@ enum PageScript {
             for (let deeper; hit?.shadowRoot && (deeper = hit.shadowRoot.elementFromPoint(x, y)) && deeper !== hit;) hit = deeper;
             return hit;
           };
-          // A control inside `el` that a click at the point would press, a plain element the page listens
-          // on too, as a tab's × often is. Not a text field: that is what a click on the box round one is
-          // for. Nor a component's own button that shows the component's words.
+          // A control inside `el` that a click at the point would press. Not a text field: that is what a
+          // click on the box round one is for. Nor a component's own button that shows its words.
           const part = (el, x, y) => {
-            const hit = under(x, y);
-            if (!hit || hit === el || !holds(el, hit)) return null;
-            let inner = control(hit);
-            if (!inner || inner === el || !holds(el, inner)) {
-              inner = hit;
-              while (inner !== el && !clickable(inner)) inner = inner.assignedSlot || parent(inner);
-            }
-            if (inner === el || inner === boxOf(el)) return null;
+            const inner = holds(el, under(x, y)) && control(under(x, y));
+            if (!inner || inner === el || inner === boxOf(el) || !holds(el, inner)) return null;
             const field = typed.has(role(inner)) && (inner.matches('textarea, input:not([type=range])') || editable(inner));
             return field || el.shadowRoot && inner.getRootNode() === el.shadowRoot && inner.querySelector('slot:not([name])') ? null : inner;
+          };
+          // The first words of `el` that are in no control in it and not only for a screen reader. Not a
+          // sign: a × closes things.
+          const words = el => {
+            const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let node; node = texts.nextNode();) {
+              const around = node.parentElement, owner = /[\p{L}\p{N}]/u.test(node.data) && shown(around) && control(around);
+              if (owner === false || owner && owner !== el && holds(el, owner)) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const b = range.getClientRects()[0], hit = b && under(b.left + b.width / 2, b.top + b.height / 2);
+              if (b?.width && (!hit || holds(around, hit))) return range;   // no hit: out of view
+            }
+            return null;
           };
           // Whether `inner` is all there is to `el`, as a link is to its menu item: the same words, and
           // no picture, icon or name besides. A wrong yes may press Delete, so any doubt is a no.
           const sole = (el, inner) => {
             const said = name(inner);
-            if (!said || name(el) !== said || el.shadowRoot || clean(textBut(el, [inner])) || !clean(textBut(inner, []))) return false;
+            if (said && name(el) !== said || el.shadowRoot || clean(textBut(el, [inner]))) return false;
             for (let at = inner; at !== el;) {
               at = at.assignedSlot || parent(at);
-              if ((titled(at) || said) !== said || /url\(/.test(getComputedStyle(at).backgroundImage)) return false;
+              if (said && (titled(at) || said) !== said || /url\(/.test(getComputedStyle(at).backgroundImage)) return false;
               for (const pseudo of ['::before', '::after']) {
                 const drawing = getComputedStyle(at, pseudo);
                 if (/url\(/.test(drawing.backgroundImage) || !/^(none|normal|"\s*")?$/.test(drawing.content)) return false;
@@ -479,11 +486,12 @@ enum PageScript {
           };
           const spoken = (el, kind) => title(el) ? (kind && kind + ' ') + JSON.stringify(title(el)) : (kind || 'something') + ' without a name';
           // `press`: it is about to be clicked, so it has to be what is on top. `at`: a point in the
-          // element, from its top left corner, or on the page's view without a selector.
-          const center = (sel, press, at) => {
+          // element, from its top left corner, or on the page's view without a selector. `instead`: what
+          // to click in the element, its middle being another control's.
+          const center = (sel, press, at, instead) => {
             const framed = el => el?.localName === 'iframe' || el?.localName === 'frame';
             if (!sel) return {doc, line: onView({left: at.x, top: at.y, width: 0, height: 0}), name: '', frame: framed(document.elementFromPoint(at.x, at.y)), menu: menu(at.x, at.y)};
-            const el = find(sel), target = drawn(el) || fail('that element has no size on screen');
+            const el = find(sel), target = instead?.at || drawn(el) || fail('that element has no size on screen');
             const text = target instanceof Range;
             let near = text ? target.startContainer.parentElement || target.startContainer.getRootNode().host : target;
             while (text && contents(near)) near = near.parentElement || near.getRootNode().host;
@@ -528,21 +536,25 @@ enum PageScript {
               later('covered: ' + spoken(other, role(other) || 'clickable') + ' is on top of that ' + (role(el) || 'element')
                 + ', so the click would go there; name it instead if it is the one you mean');
             }
+            // Its middle may be a button's or a link's. A link with the element's words is the element, or with
+            // the first of an item's, and so is what there is nothing besides; otherwise a click goes on the
+            // element's own words. It never looks for a free spot: a × may be a plain element with a listener,
+            // which nothing can tell.
             const pressed = press && !top && !at ? part(el, line.left + line.width / 2, line.top + line.height / 2) : null;
-            let beside = false;
-            if (pressed && control(el) === el && !sole(el, pressed)) {
-              // Its own bare ground first: a × may be a listener nobody can tell from here.
-              const parts = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02];
-              const points = parts.flatMap(y => parts.map(x => [b.left + b.width * x, b.top + b.height * y]));
-              const free = points.find(p => under(...p) === el) || points.find(p => holds(el, under(...p)) && !part(el, ...p));
-              if (free) { line = {left: free[0], top: free[1], width: 0, height: 0}; beside = true; }
+            const names = link => link && role(link) === 'link' && name(link)
+              && (items.has(role(el)) ? name(el).startsWith(name(link)) : name(el) === name(link));
+            if (pressed && control(el) === el && !sole(el, pressed) && !names(pressed)) {
+              const link = meant(el), own = !instead && (words(el) || names(link) && link);
+              if (own) return center(sel, press, at, {at: own, beside: pressed});
+              later('covered: ' + spoken(pressed, role(pressed) || 'element') + ' is in the middle of that ' + (role(el) || 'element')
+                + ', so the click would press it; name it instead if it is the one you mean, or click a point: `click SEL X Y`');
             }
-            if (pressed && !beside && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
+            if (pressed && disabled(pressed)) later('that ' + (role(pressed) || 'element') + ' is disabled');
             const made = {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
                           line: onView(line), name: called(el) || (text ? '' : called(target)), frame: framed(el)};
             made.menu = menu(made.x, made.y);
-            const missed = press && !at && !top && !pressed && meant(el), took = top || pressed || missed;
-            if (took) made.over = (beside || missed ? 'went beside ' : 'landed on ') + spoken(took, role(took) || 'element') + (top ? ', which lies over that element' : ', which is in that element');
+            const missed = instead?.beside || press && !at && !top && !pressed && meant(el), took = top || pressed || missed;
+            if (took) made.over = (top || pressed ? 'landed on ' : 'went beside ') + spoken(took, role(took) || 'element') + (top ? ', which lies over that element' : ', which is in that element');
             return made;
           };
           // A box on the web view, short of page zoom: a pinched page is larger there, and panned.
