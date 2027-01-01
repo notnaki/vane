@@ -203,28 +203,63 @@ import XCTest
         XCTAssertEqual(title, "bought")
     }
 
-    /// Clicking what is named never presses another button; what is only part of it, or stands in
-    /// for it unseen, is what a person's click would hit too.
+    private static let size = "width:200px;height:40px"
+    private func stacked(_ under: String, _ over: String) -> String { "<div style='position:relative;\(Self.size);margin:4px'>\(under)\(over)</div>" }
+
+    /// Clicking what is named never presses another control, seen or not.
     func testAClickNeverPressesAnotherButtonThatLiesOnTop() async throws {
-        try await open("""
-            <div style="position:relative;width:200px;height:40px"><button id=save onclick="document.title='saved'" style="width:200px;height:40px">Save</button>
-              <div style="position:absolute;inset:0"><button id=delete onclick="document.title='deleted'" style="width:200px;height:40px">Delete account</button></div></div>
-            <div style="position:relative;width:200px;height:40px"><button id=choose style="width:200px;height:40px">Choose photo</button>
-              <input type=file onclick="event.preventDefault(); document.title='photo'" style="position:absolute;inset:0;width:200px;height:40px;opacity:0"></div>
-            <div style="position:relative;width:200px;height:60px"><p id=mug style="margin:0">Blue mug</p>
-              <a href="#mug" onclick="document.title='mug'" aria-label="Open" style="position:absolute;inset:0"></a></div>
-            """)
-        let refused = try await refusal("click", ["selector": "#save"])
-        XCTAssertEqual(refused.code, "covered")
-        contains(refused.message, #"button "Delete account""#)
-        var title = try await page("document.title")
+        let over = "onclick=\"document.title='deleted'\" style='position:absolute;inset:0;\(Self.size)"
+        try await open(stacked("<button id=save style='\(Self.size)'>Save</button>", "<div style='position:absolute;inset:0'><button \(over)'>Delete account</button></div>")
+            + stacked("<a href='#p' id=photo style='display:block;\(Self.size)'>Photo</a>", "<button \(over);opacity:0'>Delete photo</button>")
+            + stacked("<p id=invoice style='margin:0'>Invoice 12</p>", "<button \(over)'>Delete invoice</button>")
+            + stacked("<button id=keep style='\(Self.size)'>Keep</button>", "<div \(over);cursor:pointer'>Remove all</div>")
+            + stacked("<button id=play style='\(Self.size)'>Play</button>", "<a href=/tour \(over)'></a>"))
+        for (selector, name) in [("#save", #"button "Delete account""#), ("#photo", #"button "Delete photo""#), ("#invoice", #"button "Delete invoice""#),
+                                 ("#keep", #"clickable "Remove all""#), ("#play", #"link "/tour""#)] {
+            let refused = try await refusal("click", ["selector": selector])
+            XCTAssertEqual(refused.code, "covered", selector)
+            contains(refused.message, name)
+        }
+        let title = try await page("document.title")
         XCTAssertEqual(title, "")
-        _ = try await run("click", ["selector": "#choose"])
-        title = try await page("document.title")
-        XCTAssertEqual(title, "photo", "an unseen input over the button it belongs to")
-        contains(try await run("click", ["selector": "#mug"]), #"the click landed on link "Open""#)
-        title = try await page("document.title")
-        XCTAssertEqual(title, "mug", "a card whose link covers it")
+    }
+
+    /// What only belongs to the element named, or stands in for it, is what a person's click hits too.
+    func testAClickGoesThroughToWhatStandsInForTheElement() async throws {
+        func says(_ word: String) -> String { "onclick=\"event.preventDefault(); document.title='\(word)'\"" }
+        let all = "position:absolute;inset:0;\(Self.size)"
+        try await open(stacked("<button id=choose style='\(Self.size)'>Choose photo</button>", "<input type=file \(says("file")) style='\(all);opacity:0'>")
+            + stacked("<p id=mug style='margin:0'>Blue mug</p>", "<a href='#m' \(says("beside")) aria-label=Open style='\(all)'></a>")
+            + stacked("<p id=text style='margin:0'>A large mug</p>", "<h3 style='margin:0'><a href='#m' \(says("heading"))>Red mug<span style='\(all)'></span></a></h3>")
+            + stacked("<a id=same href='#m' style='display:block;\(Self.size)'>Green mug</a>", "<a href='#m' \(says("same")) style='\(all)'></a>")
+            + stacked("<label for=email id=floating style='\(all);pointer-events:none'>Email</label>", "<input id=email \(says("label")) style='\(Self.size)'>")
+            + stacked("<input type=checkbox id=drawn style='\(Self.size);margin:0'>", "<span \(says("switch")) style='\(all);cursor:pointer'></span>"))
+        for (selector, word) in [("#choose", "file"), ("#mug", "beside"), ("#text", "heading"), ("#same", "same"), ("#floating", "label"), ("#drawn", "switch")] {
+            _ = try await run("click", ["selector": selector])
+            let title = try await page("document.title")
+            XCTAssertEqual(title, word, selector)
+        }
+        contains(try await run("click", ["selector": "#mug"]), #"the click landed on link "Open", which lies over that element"#)
+        let field = try await run("click", ["selector": "#floating"])
+        XCTAssertFalse(field.contains("landed on"), "a label's own field is where its click goes:\n" + field)
+    }
+
+    /// A row, a folder or a card is clicked beside the buttons in it; what only holds one presses it, and says so.
+    func testAClickOnARowDoesNotPressWhatIsInIt() async throws {
+        try await open("""
+            <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">
+              <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
+            <ul role=tree><li role=treeitem id=src onclick="document.title='src'"><span>src</span><ul>\(String(repeating: "<li role=treeitem onclick=\"event.stopPropagation(); document.title='file'\">file</li>", count: 8))</ul></li></ul>
+            <div id=holder style="width:200px;height:40px"><button onclick="document.title='sent'" style="width:200px;height:40px">Send</button></div>
+            """)
+        for (selector, word) in [("#row", "row"), ("#src", "src")] {
+            _ = try await run("click", ["selector": selector])
+            let title = try await page("document.title")
+            XCTAssertEqual(title, word, selector)
+        }
+        contains(try await run("click", ["selector": "#holder"]), #"the click landed on button "Send", which is in that element"#)
+        let title = try await page("document.title")
+        XCTAssertEqual(title, "sent")
     }
 
     /// A page that keeps its clicks to itself has still had them.
@@ -256,6 +291,19 @@ import XCTest
         XCTAssertNotEqual(next.string("tab"), ControlMethods.label(tab: other))
     }
 
+    /// The page whose link was clicked opened the tab, whichever pane is the current one.
+    func testALinkInAnotherPaneIsStillItsPages() async throws {
+        try await open("<p>mine</p>")
+        let current = store.newBlankTab(focus: true, loading: try XCTUnwrap(URL(string: "about:blank")))
+        XCTAssertNotEqual(store.current, tab.id)
+        let known = Set(store.tabs.map(\.id))
+        tab.onOpenBeside?(try XCTUnwrap(URL(string: "about:blank")), false)
+        let made = try XCTUnwrap(store.tabs.first { !known.contains($0.id) }), store = store!, ids = [current.id, made.id]
+        addTeardownBlock { @MainActor in ids.forEach { store.close($0) } }
+        XCTAssertTrue(made.wasOpened(by: tab))
+        XCTAssertFalse(made.wasOpened(by: current))
+    }
+
     // MARK: A page that works against the agent
 
     /// Vane's own script never hands the page a way in: what it lists and types would be the page's to write.
@@ -277,6 +325,29 @@ import XCTest
         contains(try await run("click", ["selector": "#bad"]), "the page's script failed: ")
         let leaked = try await page("tried && leaked")
         XCTAssertEqual(leaked, "0", "ways in")
+    }
+
+    /// Nor does the agent's own script, which runs the page's code whenever it changes the page.
+    func testAnAgentsScriptHandsThePageNothingOfVanes() async throws {
+        try await open("""
+            <x-field></x-field><script>
+              window.found = [];
+              class Field extends HTMLElement { static observedAttributes = ['title', 'class']; }
+              Field.prototype.attributeChangedCallback = function look() {   // not a class's own method, which is strict and sees no caller
+                try { found.push(typeof look.caller.constructor('return window')()[Symbol.for('vane-control')]); } catch { found.push('none'); }
+              };
+              customElements.define('x-field', Field);
+            </script>
+            """)
+        _ = try await list()   // Vane's script is in the page now
+        let script = "document.querySelectorAll('x-field').forEach(el => { el.title = 'a'; }); true"
+        _ = try await run("eval", ["js": script])
+        _ = try await run("wait", ["fn": "[...document.querySelectorAll('x-field')].map(el => { el.className = 'b'; return 1; }).length"])
+        let found = try await page("found.length > 1 && !found.includes('object')")
+        XCTAssertEqual(found, "1", "the page got hold of Vane's script")
+        let kept = try await run("eval", ["js": "window.mine = 1; window.mine"]), seen = try await page("typeof mine")
+        XCTAssertEqual(kept, "1")
+        XCTAssertEqual(seen, "undefined", "what an agent keeps is not the page's to see")
     }
 
     /// A form answers `form.title` or `form.children` with its field of that name, and the window

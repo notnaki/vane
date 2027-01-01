@@ -5514,12 +5514,12 @@ package struct Stash {
         // the bottom of a list of thirty tabs — and it is what the user just asked for, so
         // it takes focus where a ⌘-click does not. Out of a Little Arc there is no list to
         // be beside, and a page that escaped into the sidebar is not what was clicked.
-        t.onOpenBeside = { [weak self, isPrivate, profileID] u, focus in
+        t.onOpenBeside = { [weak self, weak t, isPrivate, profileID] u, focus in
             guard let self, TabStore.all.contains(where: { $0 === self }) else {
                 Self.openOutside(u, profileID: profileID, isPrivate: isPrivate, focus: focus)
                 return
             }
-            if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID) } else { openBeside(u, focus: focus) }
+            if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID).active?.extensionParent = t } else { openBeside(u, focus: focus, for: t) }
         }
         t.onOpenLinkInBackground = { [weak self, isPrivate, profileID] url in
             guard let self, TabStore.all.contains(where: { $0 === self }) else {

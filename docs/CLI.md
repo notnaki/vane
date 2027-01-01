@@ -221,7 +221,7 @@ What a person would notice on the page is said too, one line each:
 | never came | `load_failed: …`, with exit code 1 |
 | is a site's check for robots | `this looks like the site's check for robots, not its page; …` |
 | has a dialog, a bar or another control lying over the button | `covered: "We use cookies" is on top of that button, …`, and no click is sent |
-| has something else lying there | `the click landed on …, which lies over that element` |
+| has something else there | `the click landed on …`, and whether that lies over the element or is a part of it |
 | is too big to compare | `this page is too big to compare whole; …` |
 
 A question ends the wait as well, with its words: `a page dialog is showing: shop.example says:
@@ -497,8 +497,8 @@ see. Turn it on only for agents you trust with your logged-in sites.
   again before every script, picture and click, so a command stops if the tab leaves the
   web on the way, and `back`/`forward` refuse a history entry that isn't a web page. Private
   windows aren't listed, and a command that names no tab never falls back to one.
-- Page scripts run in a private content world, `vane-control`, which the page can't see.
-  `vane browse eval --page-world` opts into the page's own world.
+- Vane's scripts run in a private content world, `vane-control`, which the page can't see. Yours
+  (`eval`, `wait --fn`) run in another of their own; `--page-world` opts into the page's.
 
 ## How it works
 

@@ -397,12 +397,30 @@ enum PageScript {
           };
           // Whether `a` is `b` or holds it, through web components.
           const holds = (a, b) => { for (let at = b; at; at = at.assignedSlot || parent(at)) if (at === a) return true; return false; };
-          // What a click at a point in `el` would hit instead of it.
-          const cover = (el, x, y) => {
+          const under = (x, y) => {
             let hit = document.elementFromPoint(x, y);
             for (let deeper; hit?.shadowRoot && (deeper = hit.shadowRoot.elementFromPoint(x, y)) && deeper !== hit;) hit = deeper;
-            const label = hit?.closest('label');
-            return !hit || holds(el, hit) || holds(hit, el) || label && (label.control === el || holds(label, el)) ? null : hit;
+            return hit;
+          };
+          // A control inside `el` that a click at the point would press. Not a text field: that is
+          // what a click on the box round one is for.
+          const part = (el, x, y) => {
+            const inner = holds(el, under(x, y)) && control(under(x, y));
+            return inner && inner !== el && inner !== boxOf(el) && holds(el, inner) && !typed.has(role(inner)) ? inner : null;
+          };
+          // Whether a click on `other`, which lies over `el`, is what a person's click on `el` is too:
+          // its label's field or its field's label, a file input nobody sees over its button, another
+          // link to the same place, a link over mere text, as a card has, something drawn with no name.
+          const standsIn = (other, el) => {
+            const mine = control(el);
+            return other === mine || holds(other, el) || holds(el, other) || mine && (boxOf(mine) === other || boxOf(other) === mine)
+              || other.localName === 'input' && !other.checkVisibility({opacityProperty: true}) || mine?.href && mine.href === other.href
+              || !mine && other.localName === 'a' || !interactive.has(role(other)) && !name(other);
+          };
+          // What a click at a point in `el` would hit instead of it.
+          const cover = (el, x, y) => {
+            const hit = under(x, y), label = hit?.closest('label');
+            return !hit || holds(el, hit) || holds(hit, el) || holds(boxOf(el), hit) || label && (label.control === el || holds(label, el)) ? null : hit;
           };
           // The dialog, banner or bar an element is part of, which lies over the page.
           const layer = el => {
@@ -414,8 +432,9 @@ enum PageScript {
           };
           const title = el => {
             const heading = [...el.querySelectorAll('h1, h2, h3, h4, [role=heading]')].find(shown);
-            return clean(labelled(el) || heading?.textContent || el.innerText || el.textContent, 60) || hint(el);
+            return clean(labelled(el) || heading?.textContent || el.innerText || el.textContent, 60) || hint(el) || el.localName === 'a' && el.pathname || '';
           };
+          const spoken = (el, kind) => title(el) ? (kind && kind + ' ') + JSON.stringify(title(el)) : (kind || 'something') + ' without a name';
           // `press`: it is about to be clicked, so it has to be what is on top. `at`: a point in the
           // element, from its top left corner, or on the page's view without a selector.
           const center = (sel, press, at) => {
@@ -457,20 +476,29 @@ enum PageScript {
             }
             const on = top && layer(top);
             if (on && !holds(on, el)) {
-              later('covered: ' + JSON.stringify(title(on)) + (['dialog', 'alertdialog'].includes(role(on)) ? ' (a dialog)' : '')
+              later('covered: ' + spoken(on, '') + (['dialog', 'alertdialog'].includes(role(on)) ? ' (a dialog)' : '')
                 + ' is on top of that ' + (role(el) || 'element') + ', so the click would go there; close it first');
             }
-            // Nor is another control pressed in its place. But one nobody sees stands in for what it
-            // covers, as a file input does for its button, and a card's link for all of the card.
-            const other = top && !at && control(top), mine = other && control(el);
-            if (other && other !== mine && !holds(other, el) && !holds(el, other) && other.checkVisibility({opacityProperty: true})
-              && (mine || !holds(parent(other), el))) {
-              later('covered: ' + (role(other) || 'clickable') + ' ' + JSON.stringify(title(other)) + ' is on top of that ' + (role(el) || 'element')
+            // Nor is another control pressed in its place, whether it lies over it or is a part of it.
+            const other = top && !at && control(top);
+            if (other && !standsIn(other, el)) {
+              later('covered: ' + spoken(other, role(other) || 'clickable') + ' is on top of that ' + (role(el) || 'element')
                 + ', so the click would go there; name it instead if it is the one you mean');
+            }
+            let pressed = press && !top && !at ? part(el, line.left + line.width / 2, line.top + line.height / 2) : null;
+            if (pressed && control(el) === el) {
+              const parts = [0.5, 0.25, 0.75, 0.1, 0.9, 0.02];
+              for (const [x, y] of parts.flatMap(y => parts.map(x => [b.left + b.width * x, b.top + b.height * y]))) {
+                if (!holds(el, under(x, y)) || part(el, x, y)) continue;
+                line = {left: x, top: y, width: 0, height: 0};
+                pressed = null;
+                break;
+              }
             }
             const made = {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
                           line: onView(line), name: called(el) || (text ? '' : called(target)), frame: framed(el)};
-            if (top) made.over = (role(top) || 'element') + ' ' + JSON.stringify(title(top));
+            const took = top || pressed;
+            if (took) made.over = spoken(took, role(took) || 'element') + (top ? ', which lies over that element' : ', which is in that element');
             return made;
           };
           // A box on the web view, short of page zoom: a pinched page is larger there, and panned.

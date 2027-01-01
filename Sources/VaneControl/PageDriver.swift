@@ -15,6 +15,9 @@ import VaneTools
 /// is what a person's choice in a native popup or a wheel ends up doing anyway.
 @MainActor enum PageDriver {
     static let world = WKContentWorld.world(name: "vane-control")
+    /// Where an agent's own scripts run (`eval`, `wait --fn`): apart from Vane's, since one that
+    /// changes the page runs the page's code, which could get from there into the world it came from.
+    private static let scripts = WKContentWorld.world(name: "vane-control-eval")
     /// By tab, until it closes (`forget`).
     private static var refs: [UUID: ControlRefs] = [:]
     private static var eventNumber = 0
@@ -171,7 +174,7 @@ import VaneTools
                 menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
                 try click(web, at: spot.point, count: r.bool("double") ? 2 : 1, right: right)
             }
-            if let over = spot.over { note(web, "the click landed on \(over), which lies over that element") }
+            if let over = spot.over { note(web, "the click landed on \(over)") }
             else if !seen { note(web, "Vane didn't see the click arrive; the page may have taken it all the same, so look before clicking again") }
             return nil
         },
@@ -276,7 +279,7 @@ import VaneTools
             throw ControlError.refused(waiting(tab) ?? "nothing is asked in this tab" + (inFront(of: tab).map { "; " + $0 } ?? ""))
         },
         Method(name: "browse.eval", summary: "js, [pageWorld]", .acts) { r in
-            try await evaluate(r.require("js"), in: try web(r), world: r.bool("pageWorld") ? .page : world)
+            try await evaluate(r.require("js"), in: try web(r), world: r.bool("pageWorld") ? .page : scripts)
         },
     ]
 
@@ -1160,7 +1163,7 @@ import VaneTools
         }
         if let source = r.string("fn") {
             _ = try evalBody(source)   // one that doesn't parse never comes true
-            let world = r.bool("pageWorld") ? WKContentWorld.page : world
+            let world = r.bool("pageWorld") ? WKContentWorld.page : scripts
             checks.append {
                 do { return truthy(try await evaluate(source, in: web, world: world, timeout: left)) ? nil : "the script's answer isn't true" }
                 catch let error as ControlError where error.code == "page_error" { return "the script failed: " + error.message }
@@ -1274,7 +1277,7 @@ import VaneTools
     // MARK: Native input
 
     /// Where an action goes: in the web view's window, the document it was found in, whether that
-    /// is a frame, whose events its page never sees, and what lies over the element there.
+    /// is a frame, whose events its page never sees, and what takes a click there instead.
     private typealias Spot = (point: NSPoint, doc: String, frame: Bool, over: String?)
 
     /// The middle of `selector`, or `at` from its corner, scrolled into view first; without one,
