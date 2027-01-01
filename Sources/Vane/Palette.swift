@@ -1784,9 +1784,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
             // Instant Links: skip the results page and open what it would have led to.
             if keyword != nil || actionsOnly { activate(); break }
             guard mode == .address || mode == .newTab, !typed.isEmpty else { return false }
+            // Read before the bar closes: its state is not ours to read afterwards.
+            let typed = typed, bang = activeBang
             let tab = target()
             close()
-            if let activeBang, let url = Bangs.scopedURL(typed, using: activeBang) {
+            if let bang, let url = Bangs.scopedURL(typed, using: bang) {
                 tab.go(url)
             } else {
                 store.goInstant(typed, from: tab)
@@ -1987,10 +1989,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     private func close() {
         if keyword != nil { omnibox.cancel(); keyword = nil }
+        // The store first: clearing the suggestions can update the bar at once, and while the store
+        // still said open, a bar no longer accepting input took that for a reopening and emptied itself.
+        dismiss()
         acceptingInput = false
         spaceCatalog.cancel()
         store.clearSuggestions()
-        dismiss()
     }
 
     // MARK: The list
