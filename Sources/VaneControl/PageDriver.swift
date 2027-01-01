@@ -166,6 +166,10 @@ import VaneTools
                     + options.map(quoted).joined(separator: ", ") + ")"
             }
             let spot = try await center(selector, web, right ? "Right-clicking" : "Clicking", at: at)
+            // So would that of one in the middle of something else, or at the point.
+            if spot.menu, !right {
+                throw ControlError.refused("a drop-down is there, and its menu would wait for a person; pick with `vane browse select SEL VALUE…`")
+            }
             // The page still gets its contextmenu event; Vane's native menu doesn't open.
             let menus = right ? web as? LinkContextWebView : nil
             // Once the click is in, the user's own next right click opens its menu again.
@@ -174,7 +178,7 @@ import VaneTools
                 menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
                 try click(web, at: spot.point, count: r.bool("double") ? 2 : 1, right: right)
             }
-            if let over = spot.over { note(web, "the click landed on \(over)") }
+            if let over = spot.over { note(web, "the click \(over)") }
             else if !seen { note(web, "Vane didn't see the click arrive; the page may have taken it all the same, so look before clicking again") }
             return nil
         },
@@ -1277,8 +1281,9 @@ import VaneTools
     // MARK: Native input
 
     /// Where an action goes: in the web view's window, the document it was found in, whether that
-    /// is a frame, whose events its page never sees, and what takes a click there instead.
-    private typealias Spot = (point: NSPoint, doc: String, frame: Bool, over: String?)
+    /// is a frame, whose events its page never sees, how a click there differs from one
+    /// on the element, and whether a drop-down's native menu would open.
+    private typealias Spot = (point: NSPoint, doc: String, frame: Bool, over: String?, menu: Bool)
 
     /// The middle of `selector`, or `at` from its corner, scrolled into view first; without one,
     /// `at` on the page as it shows.
@@ -1305,7 +1310,7 @@ import VaneTools
             throw ControlError("page_error", "no position for that element")
         }
         show(found, web, verb, pressed: presses)
-        return (spot(line, web), doc, found["frame"] as? Bool == true, found["over"] as? String)
+        return (spot(line, web), doc, found["frame"] as? Bool == true, found["over"] as? String, found["menu"] as? Bool == true)
     }
 
     /// The middle of a box on the web view, in its window.

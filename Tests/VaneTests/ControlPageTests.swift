@@ -230,11 +230,12 @@ import XCTest
         let all = "position:absolute;inset:0;\(Self.size)"
         try await open(stacked("<button id=choose style='\(Self.size)'>Choose photo</button>", "<input type=file \(says("file")) style='\(all);opacity:0'>")
             + stacked("<p id=mug style='margin:0'>Blue mug</p>", "<a href='#m' \(says("beside")) aria-label=Open style='\(all)'></a>")
+            + "<div style='cursor:pointer'>" + stacked("<p id=card style='margin:0'>White mug</p>", "<a href='#m' \(says("card")) aria-label=White style='\(all)'></a>") + "</div>"
             + stacked("<p id=text style='margin:0'>A large mug</p>", "<h3 style='margin:0'><a href='#m' \(says("heading"))>Red mug<span style='\(all)'></span></a></h3>")
             + stacked("<a id=same href='#m' style='display:block;\(Self.size)'>Green mug</a>", "<a href='#m' \(says("same")) style='\(all)'></a>")
             + stacked("<label for=email id=floating style='\(all);pointer-events:none'>Email</label>", "<input id=email \(says("label")) style='\(Self.size)'>")
             + stacked("<input type=checkbox id=drawn style='\(Self.size);margin:0'>", "<span \(says("switch")) style='\(all);cursor:pointer'></span>"))
-        for (selector, word) in [("#choose", "file"), ("#mug", "beside"), ("#text", "heading"), ("#same", "same"), ("#floating", "label"), ("#drawn", "switch")] {
+        for (selector, word) in [("#choose", "file"), ("#mug", "beside"), ("#card", "card"), ("#text", "heading"), ("#same", "same"), ("#floating", "label"), ("#drawn", "switch")] {
             _ = try await run("click", ["selector": selector])
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
@@ -247,7 +248,7 @@ import XCTest
     /// A row, a folder or a card is clicked beside the buttons in it; what only holds one presses it, and says so.
     func testAClickOnARowDoesNotPressWhatIsInIt() async throws {
         try await open("""
-            <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">
+            <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">Mug
               <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
             <ul role=tree><li role=treeitem id=src onclick="document.title='src'"><span>src</span><ul>\(String(repeating: "<li role=treeitem onclick=\"event.stopPropagation(); document.title='file'\">file</li>", count: 8))</ul></li></ul>
             <div id=holder style="width:200px;height:40px"><button onclick="document.title='sent'" style="width:200px;height:40px">Send</button></div>
@@ -257,9 +258,50 @@ import XCTest
             let title = try await page("document.title")
             XCTAssertEqual(title, word, selector)
         }
+        contains(try await run("click", ["selector": "#row"]), #"the click went beside button "Delete", which is in that element"#)
         contains(try await run("click", ["selector": "#holder"]), #"the click landed on button "Send", which is in that element"#)
         let title = try await page("document.title")
         XCTAssertEqual(title, "sent")
+    }
+
+    /// A menu item or an option that is nothing but the link or button in it is pressed there, not in its margin.
+    func testAClickOnAnItemPressesTheLinkItIsMadeOf() async throws {
+        func says(_ word: String) -> String { "onclick=\"event.preventDefault(); document.title='\(word)'\"" }
+        try await open("""
+            <ul role=menu><li role=menuitem id=mi style="padding:8px 16px"><a href="/settings" \(says("settings"))>Settings</a></li></ul>
+            <ul><li id=nav style="cursor:pointer;padding:10px"><a href="/home" \(says("home"))>Home</a></li></ul>
+            <div role=listbox><div role=option id=opt style="padding:6px"><button \(says("picked"))>Pick me</button></div></div>
+            <ul role=menu style="width:120px"><li role=menuitem id=mid style="padding:8px"><a href="/help" \(says("help")) style="display:block">Help</a></li></ul>
+            <ul role=menu><li role=menuitem id=count style="padding:8px;text-align:center"><a href="/inbox" \(says("inbox"))>Inbox</a> <span>3</span></li></ul>
+            <div role=listbox><div role=option id=photo onclick="document.title='photo'" style="width:200px"><img alt="" style="width:200px;height:60px"><button aria-label=Like onclick="event.stopPropagation(); document.title='liked'" style="width:20px;height:20px"></button></div></div>
+            <div role=menu><div role=menuitemcheckbox aria-checked=false id=ms style="padding:8px"><button aria-label="Show hidden" \(says("hidden")) style="width:40px;height:20px"></button></div></div>
+            """)
+        for (selector, word) in [("#mi", "settings"), ("#nav", "home"), ("#opt", "picked"), ("#mid", "help"), ("#ms", "hidden"), ("#photo", "photo"), ("role=menuitem[name=Settings]", "settings")] {
+            _ = try await run("click", ["selector": selector])
+            let title = try await page("document.title")
+            XCTAssertEqual(title, word, selector)
+        }
+        contains(try await run("click", ["selector": "#count"]), #"link "Inbox", which is in that element"#)
+    }
+
+    /// Nor does a click on a row move a slider in it, or open a drop-down's menu, which would hold
+    /// everything up until a person closed it. (The page stops the press here, so none can open.)
+    func testAClickOnARowLeavesItsSliderAndDropDownAlone() async throws {
+        let select = "<select onmousedown=\"event.preventDefault(); document.title='menu'\" style='width:120px;height:30px'><option>Editor</select>"
+        try await open("""
+            <div role=row tabindex=0 id=volume style="width:300px;height:40px;text-align:center">Volume <input type=range id=level value=0 style="width:120px;height:40px"></div>
+            <div role=row tabindex=0 id=person style="width:300px;height:40px;text-align:center">Ada \(select)</div>
+            <div id=box style="width:120px;height:30px">\(select)</div>
+            """)
+        contains(try await run("click", ["selector": "#volume"]), "the click went beside slider")
+        let level = try await page("level.value")
+        XCTAssertEqual(level, "0")
+        contains(try await run("click", ["selector": "#person"]), "the click went beside combobox")
+        for params: [String: Any] in [["selector": "#box"], ["selector": "#box", "x": 10, "y": 10]] {
+            contains(try await refusal("click", params).message, "a drop-down is there", "vane browse select")
+        }
+        let title = try await page("document.title")
+        XCTAssertNotEqual(title, "menu")
     }
 
     /// A page that keeps its clicks to itself has still had them.
