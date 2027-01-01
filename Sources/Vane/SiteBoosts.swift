@@ -326,9 +326,9 @@ extension SiteBoost {
     package static func apply(to tab: Tab, document: Document) {
         guard let web = tab.existingWeb else { return }
         let boost = value(origin: document.origin, tab: tab)
-        web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.apply(css, scale);",
+        web.callQuietly("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.apply(css, scale);",
             arguments: ["token": document.token, "origin": document.origin, "css": boost.style, "scale": boost.enabled ? boost.textScale : 1],
-            in: nil, in: SiteBoostScripts.world) { _ in }
+            in: SiteBoostScripts.world) { _ in }
     }
 
     /// A provisional load can be cancelled or turn into a download; its old document survives.

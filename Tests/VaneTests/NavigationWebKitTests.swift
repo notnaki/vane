@@ -59,6 +59,7 @@ import XCTest
     func testBackWithinAPageLeavesNothingPending() async throws {
         try await load("/one")
         let one = try server.url("/one"), two = try server.url("/two")
+        (tab.web as? LinkContextWebView)?.steps.input()    // the user clicked for it: Back passes over what a page does alone
         _ = try await tab.web.evaluateJavaScript("history.pushState({}, '', '/two'); void 0")
         try await compatibilityWait { self.tab.currentURL == two }
         tab.back()

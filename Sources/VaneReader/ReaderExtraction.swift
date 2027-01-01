@@ -150,7 +150,7 @@ extension Reader {
 
     private static func evaluate<T: Sendable>(_ source: String, in web: WKWebView, as type: T.Type) async -> T? {
         await withCheckedContinuation { continuation in
-            web.evaluateJavaScript(source, in: nil, in: world) { result in
+            web.evaluateQuietly(source, in: world) { result in
                 continuation.resume(returning: (try? result.get()) as? T)
             }
         }

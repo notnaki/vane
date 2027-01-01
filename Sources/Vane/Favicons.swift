@@ -372,7 +372,7 @@ import VaneCore
             }
             guard let web else { return }
             // A failed root probe says nothing about the icons declared by this page.
-            let declared = Favicons.declared(try? await web.evaluateJavaScript(Favicons.linkJS, contentWorld: .vane))
+            let declared = Favicons.declared(await web.evaluatedQuietly(Favicons.linkJS, in: .vane))
                 .filter { !HTTPSOnly.reachesLocal($0, from: url.host()) }
             guard !self.retired, !Task.isCancelled,
                   tab?.existingWeb === web, tab?.currentURL == url else { return }

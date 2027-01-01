@@ -71,7 +71,7 @@ import WebKit
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 probe.finish(.unavailable)
             }
-            web.evaluateJavaScript("JSON.stringify(globalThis.__vaneDraft?.check())", in: frame, in: Self.world) { result in
+            web.evaluateQuietly("JSON.stringify(globalThis.__vaneDraft?.check())", frame: frame, in: Self.world) { result in
                 switch result {
                 case .success(let raw):
                     guard let json = raw as? String,

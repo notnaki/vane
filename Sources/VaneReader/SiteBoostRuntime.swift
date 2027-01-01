@@ -51,8 +51,8 @@ extension SiteBoosts {
 
     package static func zap(_ on: Bool, tab: vane.Tab) {
         guard let doc = documents[tab.id], let web = tab.existingWeb else { return }
-        web.callAsyncJavaScript("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
-            arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: nil, in: SiteBoostScripts.world) { _ in }
+        web.callQuietly("if (window.__vaneBoost?.documentToken === token && location.origin === origin) window.__vaneBoost.zap(on);",
+            arguments: ["token": doc.token, "origin": doc.origin, "on": on], in: SiteBoostScripts.world) { _ in }
     }
 
     private static func validToken(_ token: String) -> Bool {
@@ -79,8 +79,8 @@ extension SiteBoosts {
     private static func matches(_ doc: Document, web: WKWebView) async -> Bool {
         guard currentWeb(doc) === web else { return false }
         let matches: Bool = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript("return window.__vaneBoost?.documentToken === token && location.origin === origin;",
-                arguments: ["token": doc.token, "origin": doc.origin], in: nil, in: SiteBoostScripts.world) { result in
+            web.callQuietly("return window.__vaneBoost?.documentToken === token && location.origin === origin;",
+                arguments: ["token": doc.token, "origin": doc.origin], in: SiteBoostScripts.world) { result in
                 continuation.resume(returning: (try? result.get()) as? Bool ?? false)
             }
         }
@@ -99,7 +99,7 @@ extension SiteBoosts {
             capture = (UUID(), Task { @MainActor [weak web, weak doc] in
                 guard let web, let doc, await matches(doc, web: web) else { return nil }
                 let token: String? = await withCheckedContinuation { continuation in
-                    web.callAsyncJavaScript("return document.__vaneBoostPageToken;", arguments: [:], in: nil, in: .page) { result in
+                    web.callQuietly("return document.__vaneBoostPageToken;", arguments: [:], in: .page) { result in
                         continuation.resume(returning: (try? result.get()) as? String)
                     }
                 }
@@ -134,7 +134,7 @@ extension SiteBoosts {
         // Compile user code directly through WebKit: page CSP can block JavaScript eval().
         let source = SiteBoostScripts.guardedScript(boost.script)
         let result: String = await withCheckedContinuation { continuation in
-            web.callAsyncJavaScript(source, arguments: ["__vaneOrigin": doc.origin, "__vaneToken": token], in: nil, in: .page) { result in
+            web.callQuietly(source, arguments: ["__vaneOrigin": doc.origin, "__vaneToken": token], in: .page) { result in
                 switch result {
                 case .success(let value): continuation.resume(returning: value as? String ?? "Script applied.")
                 case .failure(let error):

@@ -261,6 +261,7 @@ import WebKit
                 await find.run("not-in-this-document", in: tab, fresh: true)
                 try require(find.count == 0, "Find reports an actual missing term")
 
+                (tab.web as? LinkContextWebView)?.steps.input()    // stands in for a click
                 _ = try await js(tab, "document.getElementById('next').click()")
                 try await loaded(tab, path: "/b", title: "Fixture B")
                 try require(tab.web.canGoBack, "a clicked link creates a back entry")

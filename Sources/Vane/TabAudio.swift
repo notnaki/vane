@@ -363,7 +363,7 @@ import WebKit
         // here, with no sink to do it, and its page as it wakes (`reapply`).
         guard let web = tab.existingWeb else { tab.objectWillChange.send(); return }
         if setPageMuted(web, isMuted(tab) || suppressedIDs.contains(tab.id)) { return }
-        web.evaluateJavaScript(muteCommand(for: tab.id), in: nil, in: world)
+        web.evaluateQuietly(muteCommand(for: tab.id), in: world) { _ in }
     }
 
     /// What the fallback sends the page.

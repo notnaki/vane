@@ -178,7 +178,7 @@ import vane
         // The page's reply and the language check can outlive Close. Keep the tab weak
         // across them so this background offer cannot prolong a closed tab.
         Task { [weak tab] in
-            guard let result = try? await web.callAsyncJavaScript(sampleJS, contentWorld: world) as? [String: Any],
+            guard let result = await web.calledQuietly(sampleJS, in: world) as? [String: Any],
                   let sample = result["text"] as? String,
                   let source = offerLanguage(lang: result["lang"] as? String, sample: sample, read: read),
                   await LanguageAvailability().status(from: source, to: preferredLanguage()) != .unsupported,

@@ -87,8 +87,8 @@ import VaneCore
     private struct Snapshot: Decodable { let token: String; let alive: Bool; let clicked: Bool }
     private static func snapshot(_ web: WKWebView, frame: WKFrameInfo?) async -> Snapshot? {
         let value: String? = await withCheckedContinuation { continuation in
-            web.evaluateJavaScript("JSON.stringify(globalThis.__vanePermissionDocument)",
-                                   in: frame, in: world) { result in
+            web.evaluateQuietly("JSON.stringify(globalThis.__vanePermissionDocument)",
+                                frame: frame, in: world) { result in
                 continuation.resume(returning: (try? result.get()) as? String)
             }
         }

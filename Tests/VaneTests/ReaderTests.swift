@@ -337,6 +337,7 @@ import XCTest
         try await compatibilityWait { tab.web.url == story && !tab.loading && !tab.web.isLoading }
         Reader.enter(tab)
         try await compatibilityWait { Reader.isOn(tab) }
+        (tab.web as? LinkContextWebView)?.steps.input()    // the user clicked for it: Back passes over what a page does alone
         _ = try await tab.web.evaluateJavaScript("document.querySelector('article a').click()")
         try await compatibilityWait { tab.web.url?.fragment() == "one" }
         _ = tab.web.goBack()
@@ -412,6 +413,7 @@ import XCTest
         XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /story") }.count, 1)
 
         // Going back within the page's own document leaves Reader first.
+        (tab.web as? LinkContextWebView)?.steps.input()    // the user clicked for it: Back passes over what a page does alone
         _ = try await tab.web.evaluateJavaScript("history.pushState(null, '', '/story?part=3')")
         try await compatibilityWait { tab.web.url?.query() == "part=3" }
         Reader.enter(tab)

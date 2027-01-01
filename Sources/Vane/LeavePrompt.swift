@@ -183,7 +183,7 @@ extension Tab {
         // objected (`beforeUnload`) or it never will. WebKit's own word for that, a close, comes
         // after 50 ms whether the page is through or not.
         closesAsked.insert(id)
-        w.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self] _ in
+        w.evaluateQuietly("1", in: .defaultClient) { [weak self] _ in
             guard let self, closesAsked.remove(id) != nil, leaveCheck?.id == id else { return }
             leaveChecked(objects: false)
         }

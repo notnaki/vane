@@ -247,12 +247,13 @@ import WebKit
         reset()
         released = true
         guard let item else { return }
+        // The picture is of where WebKit was going.
+        guard (web as? LinkContextWebView)?.willSwipe(to: item) != false else { return }
         showCover()
         // Should WebKit never end the swipe (its page crashed mid-slide), the picture
         // must not stay over the live page.
         let hide = hider()
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { hide() } }
-        (web as? LinkContextWebView)?.willSwipe(to: item)
     }
 
     static func on(_ web: WKWebView) -> SwipeArrow? {
