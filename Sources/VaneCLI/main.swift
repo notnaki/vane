@@ -2,13 +2,24 @@ import Foundation
 
 // Everything printed goes through `sanitize`: Vane's replies carry page text, and even an
 // error message or a path can hold a terminal escape.
-func fail(_ message: String, _ code: Int32, max: Int = Int.max) -> Never {
+/// With `--json` the error is JSON on stdout and nothing else, so a tool that reads both
+/// outputs gets it once.
+func fail(_ message: String, _ code: Int32, max: Int = Int.max, name: String = "bad_request") -> Never {
+    if CommandLine.arguments.prefix(while: { $0 != "--" }).contains("--json") {
+        if !errorShown { say(Extras.json(["error": ["code": name, "message": message]])) }
+        exit(code)
+    }
     let clean = CLI.sanitize(message, max: max)
     FileHandle.standardError.write(Data((clean.hasSuffix("\n") ? clean : clean + "\n").utf8))
     exit(code)
 }
 
-func say(_ text: String, max: Int = Int.max) { print(CLI.sanitize(text, max: max)) }
+/// Set once an error's own JSON is out.
+nonisolated(unsafe) var errorShown = false
+
+func say(_ text: String, max: Int = Int.max, from: Int = 0, resumable: Bool = false) {
+    print(CLI.sanitize(text, max: max, from: from, resumable: resumable))
+}
 
 // `vane events | handler` sees each event as it comes, not when a block fills up.
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -17,7 +28,12 @@ let home = NSHomeDirectory()
 let arguments: CLI.Arguments
 do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch CLI.Failure.refused(let m) { fail(m, 1) }
 // Before any command runs: `--help` after one is a question about it.
-if arguments.has("--help") || arguments.has("-h") { say(CLI.usage); exit(0) }
+if arguments.has("--help") || arguments.has("-h") { say(CLI.help(for: arguments.positional)); exit(0) }
+if arguments.has("--version") { say("vane \(CLI.version())"); exit(0) }
+// The commands below that never become a request are checked here; `CLI.call` checks the rest.
+if let first = arguments.positional.first, ["batch", "script", "events", "on", "hooks", "skills", "install-cli"].contains(first) {
+    do { try CLI.checkFits(arguments) } catch CLI.Failure.refused(let m) { fail(m, 1) }
+}
 func limit(_ a: CLI.Arguments) -> Int { Swift.max(a.value("--max").flatMap(Int.init) ?? 12_000, 1) }
 let max = limit(arguments)
 /// Stdin can be read once: by `batch` for its lines, or by one `-` argument.
@@ -30,7 +46,7 @@ var stdinTaken: String?
 
 switch arguments.positional.first {
 case nil, "help":
-    say(CLI.usage); exit(arguments.positional.isEmpty ? 1 : 0)
+    say(CLI.help(for: Array(arguments.positional.dropFirst()))); exit(arguments.positional.isEmpty ? 1 : 0)
 case "skills":
     switch arguments.positional.dropFirst().first {
     case "get": say(Skill.text); exit(0)
@@ -72,14 +88,16 @@ var lastErrorCode: String?
         if json {
             if let step { error["step"] = step; reply["error"] = error }
             say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
+            errorShown = true
         }
         throw CLI.Failure.refused((step.map { "batch step \($0) failed: " } ?? "") + "\(error["code"] ?? "error"): \(error["message"] ?? "")"
             + ((error["snapshot"] as? String).map { "\nthe page now:\n" + $0 } ?? ""))
     }
     let plain = try CLI.render(reply["result"], as: call.output)
+    if !json, let note = reply["note"] as? String { FileHandle.standardError.write(Data(CLI.sanitize("(\(note))\n", max: 400).utf8)) }
     // The tab a `--tab SITE` picked, beside the output rather than in it, so `=> name` keeps only the result.
     if !json, let tab = reply["tab"] as? String {
-        FileHandle.standardError.write(Data(CLI.sanitize("(--tab \(arguments.value("--tab") ?? "") is \(tab))\n", max: 200).utf8))
+        FileHandle.standardError.write(Data(CLI.sanitize("(\(arguments.value("--tab").map { "--tab \($0)" } ?? "that") is \(tab))\n", max: 200).utf8))
     }
     guard json else { return (plain, false, plain) }
     var out = reply
@@ -90,7 +108,9 @@ var lastErrorCode: String?
     return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true, plain)
 }
 
-func show(_ output: (text: String, json: Bool, plain: String), max: Int) { say(output.text, max: output.json ? Int.max : max) }
+func show(_ output: (text: String, json: Bool, plain: String), of a: CLI.Arguments) {
+    if output.json { say(output.text) } else { say(output.text, max: limit(a), from: a.value("--from").flatMap(Int.init) ?? 0, resumable: CLI.resumes(a)) }
+}
 
 do {
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
@@ -98,11 +118,11 @@ do {
     switch arguments.positional.first {
     case "events":
         // One event per line: `event  tab  url`, or its JSON with --json.
-        try Extras.stream(rest, directories: directories) { say(arguments.has("--json") ? Extras.json($0) : Extras.line($0)) }
+        try Extras.stream(rest, directories: directories, until: arguments) { say(arguments.has("--json") ? Extras.json($0) : Extras.line($0)) }
     case "on":
         // `vane on tab.opened,page.load -- ./notify.sh`: the program gets each event's JSON on stdin.
         guard rest.count >= 2 else { throw CLI.Failure.refused("usage: vane on EVENT[,EVENT…] -- PROGRAM [ARG…]") }
-        try Extras.stream(rest[0].split(separator: ",").map(String.init), directories: directories) { Extras.run(Array(rest.dropFirst()), for: $0) }
+        try Extras.stream(rest[0].split(separator: ",").map(String.init), directories: directories, until: arguments) { Extras.run(Array(rest.dropFirst()), for: $0) }
     case "hooks":
         var hooks = try Extras.hooks(home: home)
         switch rest.first {
@@ -166,19 +186,22 @@ do {
             do { output = try execute(step, step: number) } catch CLI.Failure.refused(let m)
                 where optional && ["no_element", "stale_ref", "timeout"].contains(lastErrorCode ?? "") {
                 // First line only: the page's snapshot rides along on a not-found error. JSON already printed the error.
+                errorShown = false   // a later step's error is still to be printed
                 if !step.has("--json") { say("skipped: " + (m.split(separator: "\n").first.map(String.init) ?? m), max: limit(step)) }
                 continue
             }
-            show(output, max: limit(step))
+            show(output, of: step)
             if let store { variables[store] = output.plain.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
     default:
-        show(try execute(arguments), max: max)
+        show(try execute(arguments), of: arguments)
     }
 } catch CLI.Failure.refused(let m) {
     fail(m, 1, max: max)
 } catch CLI.Failure.unreachable(let m) {
-    fail(m, 2, max: max)
+    fail(m, 2, max: max, name: "unreachable")
+} catch CLI.Failure.stopped(let m) {
+    fail(m, 2, max: max, name: "stopped")
 } catch {
     fail(error.localizedDescription, 1, max: max)
 }

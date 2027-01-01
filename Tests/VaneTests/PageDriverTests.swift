@@ -105,7 +105,7 @@ import XCTest
         let off = try await PageDriver.js(web, "return document.querySelector('#styled').checked") as? Bool
         XCTAssertEqual(off, false)
         do { try await PageDriver.check(css("#off"), true, web); XCTFail("a disabled box can't be ticked") }
-        catch let error as ControlError { XCTAssertEqual(error.message, "that is still unchecked after the click") }
+        catch let error as ControlError { XCTAssertEqual(error.message, "that checkbox is disabled") }
     }
 
     func testCheckClicksAnOrdinaryBoxAndItsLabelNatively() async throws {

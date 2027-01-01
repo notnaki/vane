@@ -368,12 +368,13 @@ import XCTest
             const mouse = (type, x, y, extra = {}) => send('Input.dispatchMouseEvent', {type, x, y, button: 'left', buttons: 0, clickCount: 1, modifiers: 0, ...extra});
             const before = \(allowed);
             await mouse('mouseMoved', 320, 42, {button: 'none'});
+            const over = JSON.parse(await evaluate('String(l.matches(":hover"))')).result.value;
             await mouse('mousePressed', 320, 42, {buttons: 1});
             const during = \(allowed);
             await mouse('mouseReleased', 380, 130);
-            return before + '|' + during;
+            return before + '|' + during + '|' + over;
             """, in: page)
-        XCTAssertEqual(dragged, "true|false")
+        XCTAssertEqual(dragged, "true|false|true", "the pointer alone reaches the page too")
         try await wait("the page's drags to be its own again after the release") {
             try await self.run("return \(allowed)", in: page) == "true"
         }

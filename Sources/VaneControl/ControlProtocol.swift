@@ -14,7 +14,7 @@ package struct ControlError: Error, Equatable {
     package init(_ code: String, _ message: String) { self.code = code; self.message = message }
 
     /// The codes that come with the page's snapshot.
-    package static let showsPage: Set<String> = ["no_element", "stale_ref", "timeout"]
+    package static let showsPage: Set<String> = ["no_element", "stale_ref", "timeout", "covered"]
 
     package static func bad(_ message: String) -> ControlError { ControlError("bad_request", message) }
     package static func refused(_ message: String) -> ControlError { ControlError("refused", message) }
@@ -23,7 +23,9 @@ package struct ControlError: Error, Equatable {
 package struct ControlRequest {
     package let id: Int
     package let method: String
-    package let params: [String: Any]
+    package var params: [String: Any]
+    /// Who asks (`CLI.agent`): an agent keeps to a tab of its own (`ControlTabs`). Nil for a person's terminal.
+    package var agent: String?
     /// Open files the client passed with the line (`ControlFiles`), by `files[i].fd` index.
     /// The server closes them once the request is done.
     package var descriptors: [Int32] = []
@@ -41,7 +43,9 @@ package struct ControlRequest {
         let params = object["params"] ?? [String: Any]()
         guard let params = params as? [String: Any] else { throw ControlError.bad("params must be an object") }
         // JSONSerialization reads 1 and 1.0 alike; ids are small integers.
-        return ControlRequest(id: (object["id"] as? NSNumber)?.intValue ?? 0, method: method, params: params)
+        var request = ControlRequest(id: (object["id"] as? NSNumber)?.intValue ?? 0, method: method, params: params)
+        request.agent = (object["agent"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(100)) }
+        return request
     }
 
     package init(id: Int, method: String, params: [String: Any]) {
@@ -69,10 +73,11 @@ package struct ControlRequest {
 
 package enum ControlReply {
     /// One line, newline included. A result that is not valid JSON becomes its description.
-    /// `tab` names the tab a `--tab SITE` picked.
-    package static func line(id: Int, result: Any?, tab: String? = nil) -> Data {
+    /// `tab` names the tab a `--tab SITE` picked; `note` says an agent's own tab is another one now.
+    package static func line(id: Int, result: Any?, tab: String? = nil, note: String? = nil) -> Data {
         var object: [String: Any] = ["id": id, "result": result ?? NSNull()]
         if let tab { object["tab"] = tab }
+        if let note { object["note"] = note }
         return encode(object)
     }
 
@@ -115,6 +120,11 @@ package enum ControlSelector: Equatable {
     package static func parse(_ raw: String) throws -> ControlSelector {
         let s = raw.trimmingCharacters(in: .whitespaces)
         guard !s.isEmpty else { throw ControlError.bad("empty selector") }
+        // As a snapshot prints it, or without its @: `[ref=e3]`, `ref=e3`, `e3`.
+        if let bare = s.wholeMatch(of: /\[?ref=e([0-9]+)\]?|e([0-9]+)/), let n = (bare.1 ?? bare.2).flatMap({ Int($0) }), n > 0 { return .ref(n) }
+        if let odd = [":has-text(", ":text(", ":text-is(", ":contains(", ">> ", "nth=", "getBy"].first(where: s.contains) {
+            throw ControlError.bad("\(odd) isn't CSS; use text=…, role=button[name=\"…\"], or a ref (@e3) from `vane browse snapshot -i`")
+        }
         if s.hasPrefix("@") {
             let body = s.dropFirst()
             guard body.first == "e", let n = Int(body.dropFirst()), n > 0 else {
@@ -180,14 +190,16 @@ package struct ControlRefs {
 }
 
 /// What an action changed among a tab's interactive elements: `+` added, `~` changed,
-/// `-` removed, compared by the page's element key, which is stable within a document.
+/// `-` … `(gone)` removed, compared by the page's element key, which is stable within a document.
 /// `line` is the snapshot's line without its indent, so a password field's value, which
 /// the snapshot never reads, never shows here either.
 package enum ControlChanges {
     package struct Row: Equatable {
         package let key: Int
         package let line: String
-        package init(key: Int, line: String) { self.key = key; self.line = line }
+        /// What is compared: the line without what depends on other elements ("in" which part it is).
+        package let bare: String
+        package init(key: Int, line: String, bare: String? = nil) { self.key = key; self.line = line; self.bare = bare ?? line }
     }
 
     package enum Kind: String { case added, changed, removed }
@@ -196,29 +208,31 @@ package enum ControlChanges {
         package let kind: Kind
         package let row: Row
 
-        /// `+ - button "Save" [ref=e9]`, `~ textbox "Email" value="a" [ref=e5]`, `- link "Old" [ref=e3]`.
+        /// `+ - button "Save" [ref=e9]`, `~ textbox "Email" value="a" [ref=e5]`, `- link "Old" [ref=e3] (gone)`.
         package var text: String {
             let bare = row.line.hasPrefix("- ") ? String(row.line.dropFirst(2)) : row.line
             switch kind {
             case .added: return "+ " + row.line
             case .changed: return "~ " + bare
-            case .removed: return "- " + bare
+            case .removed: return "- " + bare + " (gone)"   // a dash alone reads as one more list item
             }
         }
     }
 
-    /// In page order: what is there now, then what went.
-    package static func diff(before: [Row], after: [Row]) -> [Change] {
+    /// In page order: what is there now, then what went. `partial`: a page too big to list whole,
+    /// where a row missing from one look or the other says nothing.
+    package static func diff(before: [Row], after: [Row], partial: Bool = false) -> [Change] {
         let old = Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let now = Set(after.map(\.key))
         var changes: [Change] = []
         for row in after {
             if let was = old[row.key] {
-                if was.line != row.line { changes.append(Change(kind: .changed, row: row)) }
-            } else {
+                if was.bare != row.bare { changes.append(Change(kind: .changed, row: row)) }
+            } else if !partial {
                 changes.append(Change(kind: .added, row: row))
             }
         }
+        if partial { return changes }
         changes += before.filter { !now.contains($0.key) }.map { Change(kind: .removed, row: $0) }
         return changes
     }
@@ -229,9 +243,10 @@ package enum ControlChanges {
         urlChanged || changes.count > ControlSnapshot.viewportLimit
     }
 
-    /// `changes:` and one line each, or `ok (no changes)`.
-    package static func text(_ changes: [Change]) -> String {
-        changes.isEmpty ? "ok (no changes)" : (["changes:"] + changes.map(\.text)).joined(separator: "\n")
+    /// `changes:` and one line each, or `ok (no changes)`. `news`: what else is there now, a line each.
+    package static func text(_ changes: [Change], news: [String] = [], partial: Bool = false) -> String {
+        changes.isEmpty && news.isEmpty ? partial ? "ok (this page is too big to compare whole; what was compared didn't change)" : "ok (no changes)"
+            : (["changes:"] + changes.map(\.text) + news.map { "+ " + $0 }).joined(separator: "\n")
     }
 }
 

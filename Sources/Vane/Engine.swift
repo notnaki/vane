@@ -4282,8 +4282,9 @@ package struct TitleReveal: Equatable, Sendable {
             ? remembered : nil
         switch answer {
         case true?: return true
-        case false?: return false
+        case false?: noteBlockedPopup(url); return false
         case nil:
+            noteBlockedPopup(url)
             let now = ContinuousClock.now
             if popupNoticeAt.map({ now - $0 >= .seconds(Prefs.toastSeconds) }) ?? true {
                 popupNoticeAt = now
@@ -4291,6 +4292,12 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return false
         }
+    }
+
+    /// An agent working here sees no toast: its next answer says it instead.
+    private func noteBlockedPopup(_ url: URL?) {
+        guard AgentControlActivity.shared.drives(id) else { return }
+        AgentControlActivity.shared.note(id, "a pop-up was blocked" + (url.map { ": \($0.absoluteString)" } ?? ""))
     }
 
     /// `window.close()`, which a page may only call on a window a script opened — so this

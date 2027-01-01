@@ -248,7 +248,7 @@ import VaneControl
                     "vane browse dialog accepts a confirm()")
         let chained = try await vane("batch", "browse get attr \"text=Next page\" href => link", "browse fill #q \"$link\"")
         let linked = try await vane("browse", "eval", "document.querySelector('#q').value").out
-        try require(chained.code == 0 && linked == "/next", "batch passes a step's result on with => name and $name (\(linked))")
+        try require(chained.code == 0 && linked == base + "/next", "batch passes a step's result on with => name and $name (\(linked))")
         let byHost = try await vane("browse", "title", "--tab", "127.0.0.1")
         let noHost = try await vane("browse", "title", "--tab", "no-such-site.example")
         try require(byHost.out == "Control Fixture" && byHost.err.contains("(--tab 127.0.0.1 is t") && noHost.code == 1

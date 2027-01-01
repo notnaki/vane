@@ -182,7 +182,7 @@ package enum AgentUse { case reading, acting }
 
     // MARK: Tabs in use
 
-    private struct WeakTab { weak var tab: Tab? }
+    private struct WeakTab { weak var tab: Tab?; weak var page: WKWebView? }
     /// Tabs the agent used during this hold: their rows show `AgentTabGlyph` until it ends.
     private var marked: [UUID: WeakTab] = [:]
 
@@ -192,13 +192,20 @@ package enum AgentUse { case reading, acting }
         let use: AgentUse = acting || tab.agentUse == .acting ? .acting : .reading
         if tab.agentUse != use { tab.agentUse = use }
         tab.lastQuiet = .now   // in use, though nobody looks at it: not idle
-        marked[tab.id] = WeakTab(tab: tab)
+        let page = tab.existingWeb, was = marked[tab.id]?.page
+        marked[tab.id] = WeakTab(tab: tab, page: page)
+        if page !== was { TabShares.shared.refresh(page) }
     }
 
     private func unmarkTabs() {
+        let pages = marked.values.compactMap(\.page)
         marked.values.forEach { $0.tab?.agentUse = nil }
         marked = [:]
+        pages.forEach { TabShares.shared.refresh($0) }
     }
+
+    /// Whether the agent is using this page, which then goes on drawing in a covered window.
+    func uses(_ page: WKWebView) -> Bool { marked.values.contains { $0.page === page } }
 
     /// Whether native UI for `tabID` should not open now: an agent's acting request on that
     /// tab is running or just ended. A chooser or picker the user opens at any other time,
@@ -244,7 +251,7 @@ package enum AgentUse { case reading, acting }
 
     /// One-line notes for the agent's next action output, such as a picker that was refused.
     private var notes: [UUID: [String]] = [:]
-    package func note(_ tabID: UUID, _ text: String) { notes[tabID, default: []].append(text) }
+    package func note(_ tabID: UUID, _ text: String) { if notes[tabID]?.contains(text) != true { notes[tabID, default: []].append(text) } }
     package func takeNotes(_ tabID: UUID) -> [String] { notes.removeValue(forKey: tabID) ?? [] }
 }
 

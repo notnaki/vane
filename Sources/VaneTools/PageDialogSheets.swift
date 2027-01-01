@@ -26,16 +26,41 @@ import vane
     }
     private static var pending: [UUID: Pending] = [:]
 
+    /// A page's dialog that came while its window was asking something else: shown once that is
+    /// over, never answered "no" for the user. One per tab, as a page asks one thing at a time.
+    private struct Queued { let message: String; let completion: @MainActor (Bool) -> Void; let turn: Task<Void, Never> }
+    private static var queued: [UUID: Queued] = [:]
+
+    private static func queue(_ tab: Tab, behind window: NSWindow, _ message: String, completion: @escaping @MainActor (Bool) -> Void,
+                              show: @escaping @MainActor () -> Void) {
+        // Looked at, not told: the notification that a sheet ended can have come already, while the
+        // sheet is still going, and a page that missed it would wait for good.
+        let turn = Task { @MainActor [weak window, id = tab.id] in
+            while window?.attachedSheet != nil { guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return } }
+            if queued.removeValue(forKey: id) != nil { show() }
+        }
+        queued[tab.id] = Queued(message: message, completion: completion, turn: turn)
+    }
+
     /// Calls back exactly once. It answers false without a sheet when the tab can't show
-    /// one, such as a tab in the background or a window already showing a sheet.
+    /// one, such as a tab in the background, and waits for a window already showing a sheet.
+    /// `waited`: it comes up on its own after another, so its OK isn't ready at once for a
+    /// click or Return meant for that one.
     static func present(message: String, frame: WKFrameInfo, tab: Tab, web: WKWebView,
-                        cancellable: Bool, field: NSTextField? = nil,
+                        cancellable: Bool, field: NSTextField? = nil, waited: Bool = false,
                         completion: @escaping @MainActor (Bool) -> Void) {
         let site = frame.securityOrigin.host
         guard tab.existingWeb === web, let window = web.window, window.isVisible,
-              !web.isOutOfSight, window.attachedSheet == nil,
+              !web.isOutOfSight, queued[tab.id] == nil,
               pending[tab.id] == nil, !tab.dialogPolicy.isSuppressed(site) else {
             completion(false); return
+        }
+        guard window.attachedSheet == nil else {
+            queue(tab, behind: window, message, completion: completion) { [weak tab, weak web] in
+                guard let tab, let web else { completion(false); return }
+                present(message: message, frame: frame, tab: tab, web: web, cancellable: cancellable, field: field, waited: true, completion: completion)
+            }
+            return
         }
         let request = Pending(window: window, completion: completion)
         let alert = request.alert
@@ -44,7 +69,8 @@ import vane
             topLevelURL: web.backForwardList.currentItem?.url ?? web.url, profileID: tab.profileID)
         alert.informativeText = PageDialogs.clipped(message)
         alert.symbol = cancellable ? (field == nil ? "questionmark.bubble" : "character.cursor.ibeam") : "text.bubble"
-        alert.addButton(withTitle: "OK")
+        let ok = alert.addButton(withTitle: "OK")
+        if waited { SitePermissionPrompt.hold(ok) }
         if cancellable { alert.addButton(withTitle: "Cancel") }
         if let field {
             field.frame = CGRect(origin: .zero, size: promptFieldSize)
@@ -87,8 +113,16 @@ import vane
         // Nowhere to ask it: the page goes, as every page did before Vane asked.
         guard let window = navigating ? tab.existingWeb?.window : LeavePrompt.bringForward(tab),
               !navigating || window.isVisible else { completion(true); return }
-        // Something is being asked already, so nothing can be answered here. Lose nothing.
-        guard window.attachedSheet == nil, pending[tab.id] == nil else { completion(false); return }
+        // Something is being asked already, so nothing can be answered here. Lose nothing: a page
+        // moving on waits for it, and a tab stays open.
+        guard pending[tab.id] == nil, queued[tab.id] == nil, navigating || window.attachedSheet == nil else { completion(false); return }
+        guard window.attachedSheet == nil else {
+            queue(tab, behind: window, "Leave this page?", completion: completion) { [weak tab] in
+                guard let tab else { completion(false); return }
+                askToLeave(tab, names: names, navigating: navigating, completion: completion)
+            }
+            return
+        }
         // Only a page moving on by itself can keep asking; closing a tab always asks.
         let site = navigating ? "leave " + (tab.currentURL?.host() ?? "") : nil   // apart from its alerts
         if let site, tab.dialogPolicy.isSuppressed(site) { completion(true); return }
@@ -129,13 +163,23 @@ import vane
         return true
     }
 
-    /// Whether a page dialog is up in the tab, waiting for an answer.
-    package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
+    /// Whether a page dialog is up in the tab, or waiting to be: the page runs no script until it is answered.
+    package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil || queued[tabID] != nil }
+
+    /// What it asks, and its buttons; `waits` when another question is in front of it.
+    package static func question(tabID: UUID) -> (title: String, message: String, buttons: [String], takesText: Bool, waits: Bool)? {
+        if let held = queued[tabID] { return (PageDialogs.clipped(held.message), "", [], false, true) }
+        return pending[tabID].map { ($0.alert.messageText, $0.alert.informativeText, $0.alert.buttons.map(\.title), $0.alert.accessoryView is NSTextField, false) }
+    }
 
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
     /// `moved`: a navigation, which leaves a question about closing up. A page that reloads
     /// itself each time it is asked would otherwise answer Stay, and never close.
     static func cancel(tabID: UUID, moved: Bool = false) {
+        if let held = queued.removeValue(forKey: tabID) {
+            held.turn.cancel()
+            held.completion(false)
+        }
         guard let request = pending[tabID], !(moved && request.closing) else { return }
         pending.removeValue(forKey: tabID)
         request.stopObserving()

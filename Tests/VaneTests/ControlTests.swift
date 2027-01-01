@@ -88,7 +88,7 @@ final class ControlTests: XCTestCase {
             "changes:",
             #"~ textbox "Email" value="a@b.c" [ref=e1]"#,
             #"+ - button "Save" [ref=e4]"#,
-            #"- link "Old" [ref=e2]"#,
+            #"- link "Old" [ref=e2] (gone)"#,
         ].joined(separator: "\n"))
         XCTAssertEqual(ControlChanges.text(ControlChanges.diff(before: before, after: before)), "ok (no changes)")
         XCTAssertEqual(ControlChanges.diff(before: [], after: before).map(\.kind), [.added, .added, .added])

@@ -66,9 +66,10 @@ import WebKit
     /// hidden in its card, and drawing even in a window that is covered or on another Space —
     /// WebKit stops painting an occluded window's pages otherwise. respondsToSelector-guarded
     /// SPI; without it, a shared tab in a covered window repeats its last frame until uncovered.
-    private func refresh(_ page: WKWebView?) {
+    /// So does the page an agent is using: a click's answer never comes from one that stopped painting.
+    func refresh(_ page: WKWebView?) {
         if let page {
-            VaneSetBooleanPreference(page, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !paints(page))
+            VaneSetBooleanPreference(page, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !paints(page) && !AgentControlActivity.shared.uses(page))
             // WebKit looks again only when its window's occlusion changes: one covered before
             // the share began would otherwise go on drawing nothing.
             page.window.map { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: $0) }

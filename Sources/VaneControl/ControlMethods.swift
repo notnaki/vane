@@ -55,7 +55,7 @@ import VaneLiveFolders
             let space: Space? = try request.string("space").map { try Self.space(named: $0) }
             // A tab already showing the url is reused, unless `new`: only one of the profile
             // the new tab would open in (the Space's, else the front window's).
-            let profile = space?.profileID ?? front(little: false)?.profileID
+            let profile = space?.profileID ?? front(little: false)?.profileID, shownBefore = front(little: false)?.currentSpaceID
             if !request.bool("new"), let found = everyTab().first(where: {
                 $0.store.profileID == profile && (space == nil || $0.space?.id == space?.id)
                     && $0.tab.currentURL.map(sameURL(url)) == true
@@ -63,7 +63,9 @@ import VaneLiveFolders
                 if !background, !Windows.reveal(found.tab, in: found.store) {
                     throw ControlError.refused("\(label(tab: found.tab)) can't be shown; pass --new for another tab")
                 }
-                return try await PageDriver.opened(found.tab, request, loading: false)
+                let moved = !background && found.space.map { $0.id != shownBefore } == true
+                return try await PageDriver.opened(found.tab, request, loading: false, notes: ["already open, so it was not loaded again "
+                    + "(`vane browse reload` does; --new opens another)" + (moved ? "; the window now shows the Space \(found.space?.name ?? "")" : "")])
             }
             let tab: Tab
             if background, let space, showing(space) == nil, let store = Windows.current(in: space.profileID) {
@@ -93,12 +95,14 @@ import VaneLiveFolders
         },
         Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            if let popup = popup(tab) { popup.window?.close(); return nil }
             if store.closeHidden(tab.id) { return nil }
             try onStrip(tab, store)
+            if request.bool("unpin") { store.move(tab.id, to: .today) }
             store.close(tab.id)
             // A pinned tab closes as its row's × does: the page goes first, then the pin, and only then the tab.
             guard store.tabs.contains(where: { $0 === tab }) else { return nil }
-            return "\(label(tab: tab)) " + (tab.kind == .today ? "is unpinned and still open" : "stays in the sidebar, as a pinned or favourite tab does")
+            return "\(label(tab: tab)) " + (tab.kind == .today ? "is unpinned and still open" : "stays in the sidebar, as a pinned or favourite tab does; --unpin closes it for good")
         },
         Method(name: "activate", summary: "tab or space", .acts) { request in
             let target = try request.require("target")
@@ -106,19 +110,24 @@ import VaneLiveFolders
             // A tab's id, then a Space's name, then a tab by site or title.
             let named = try? ControlMethods.space(named: target)
             var found: (Tab, TabStore)?
-            do { found = try tab(target, bySite: named == nil) } catch let error as ControlError where error.code == "ambiguous_tab" {
+            do { found = try tab(target, bySite: named == nil) } catch let error as ControlError where error.code == "ambiguous_tab" || named == nil && !bySite(target) {
                 throw error
             } catch {}
             if let (tab, store) = found {
+                ControlTabs.hold(tab, for: request.agent)
+                if let popup = popup(tab) { popup.window?.makeKeyAndOrderFront(nil); return nil }
                 guard Windows.reveal(tab, in: store) else { throw ControlError.refused("\(target) can't be shown") }
                 return awake.contains(tab.id) ? nil : try await PageDriver.woken(tab)
             }
-            let space = try named ?? ControlMethods.space(named: target)
+            guard let space = named else {
+                throw ControlError("no_tab", "no tab or Space \(target); a tab goes by its id or its site (github.com): `vane tabs` and `vane spaces` list them")
+            }
             // As the Spaces menu does: a Space of another profile moves the front window there.
             guard let store = try storeShowing(space) ?? front(little: false) else { throw ControlError.refused("no window can show \(space.name)") }
             let window = store.window
             store.switchTo(space: space)
             window?.makeKeyAndOrderFront(nil)
+            if let tab = front(little: false)?.active { ControlTabs.hold(tab, for: request.agent) }
             guard let tab = front(little: false)?.active, !awake.contains(tab.id) else { return nil }
             return try await PageDriver.woken(tab)
         },
@@ -149,6 +158,7 @@ import VaneLiveFolders
             guard let store = tabs.first??.1 ?? front(little: false) else { throw ControlError.refused("no window to make a folder in") }
             // A Little Vane keeps no pins: the folder would be gone at the next launch.
             guard !store.isLittle else { throw ControlError.refused("Little Vane has no folders; move the tabs to a window first") }
+            try unused(folder: name, in: store)
             // All checked before anything is made, so a bad tab leaves no half-filled folder.
             let ids = try zip(request.params["tabs"] as? [String] ?? [], tabs).map { raw, found in
                 guard let (tab, owner) = found else { throw ControlError("no_tab", "no tab \(raw); `vane tabs` lists them") }
@@ -162,6 +172,15 @@ import VaneLiveFolders
             store.pins.edit(folder: made.id) { $0.name = name }
             store.savePins()
             ids.forEach { store.move($0, into: made.id) }
+            return nil
+        },
+        Method(name: "folders.rename", summary: "name, to: a folder in the front window's Space", .acts) { request in
+            guard let store = front(little: false) else { throw ControlError.refused("no window is open") }
+            let id = try folder(named: request.require("name"), in: store)
+            guard let to = TabActions.cleanName(try request.require("to")) else { throw ControlError.bad("name the folder") }
+            if to.caseInsensitiveCompare(try request.require("name")) != .orderedSame { try unused(folder: to, in: store) }
+            store.pins.edit(folder: id) { $0.name = to }
+            store.savePins()
             return nil
         },
         Method(name: "folders.newLive", summary: "name, feed | prs | issues: a folder that fills itself, in the front window's Space", .acts) { request in
@@ -199,6 +218,17 @@ import VaneLiveFolders
             rebuild() // the Spaces menu, and the new one's ⌃ number
             return nil
         },
+        Method(name: "spaces.rename", summary: "name, to", .acts) { request in
+            var space = try space(named: request.require("name"))
+            guard let to = TabActions.cleanName(try request.require("to")) else { throw ControlError.bad("name the Space") }
+            guard !allSpaces().contains(where: { $0.profileID == space.profileID && $0.id != space.id && $0.name.caseInsensitiveCompare(to) == .orderedSame })
+            else { throw ControlError.refused("a Space named \(to) already exists") }
+            guard let store = TabStore.all.first(where: { $0.profileID == space.profileID && !$0.isPrivate }) else { throw ControlError.refused("no window of that Space's profile is open") }
+            space.name = to
+            store.update(space: space)
+            rebuild()
+            return nil
+        },
         Method(name: "settings.list", summary: "the settings an agent may change, with their values", .nothing) { _ in
             AgentSettings.all.map { ["key": $0.key, "value": $0.value, "choices": $0.choices, "summary": $0.summary] }
         },
@@ -226,8 +256,11 @@ import VaneLiveFolders
             guard let command = paletteCommands(store).first(where: {
                 $0.id == name || $0.title.caseInsensitiveCompare(name) == .orderedSame
             }) else { throw ControlError.bad("no command \(name) can be run; `vane commands` lists them") }
+            let before = front(little: false)?.active?.id
             command.run()
-            return command.title
+            // A tab the command brought in front is the agent's now, as one it activates is.
+            if let tab = front(little: false)?.active, tab.id != before { ControlTabs.hold(tab, for: request.agent) }
+            return command.id == Command.newTab.rawValue ? "opened the command bar, which makes no tab yet; `vane open URL` opens a page in a new one" : command.title
         },
         Method(name: "state", summary: "[sidebar|library|space|window] UI state, for testing Vane", .reads) { request in
             try state(request.string("part"))
@@ -257,14 +290,22 @@ import VaneLiveFolders
 
     // MARK: Names
 
-    private static var tabLabels: [UUID: Int] = [:]
+    /// Kept across launches, as the tabs are: an id an agent noted down never names another tab.
+    private static var tabLabels: [UUID: Int] = (UserDefaults.vane.dictionary(forKey: labelsKey) as? [String: Int] ?? [:])
+        .reduce(into: [:]) { labels, row in UUID(uuidString: row.key).map { labels[$0] = row.value } }
+    private static let labelsKey = "controlTabLabels"
     private static var windowLabels: [UUID: Int] = [:]
 
-    /// `t3`, stable for the life of the tab in this launch.
-    static func label(tab: Tab) -> String {
-        if let n = tabLabels[tab.id] { return "t\(n)" }
-        let n = tabLabels.count + 1
-        tabLabels[tab.id] = n
+    /// `t3`, stable for the life of the tab.
+    static func label(tab: Tab) -> String { label(id: tab.id) }
+
+    static func label(id: UUID) -> String {
+        if let n = tabLabels[id] { return "t\(n)" }
+        let n = (tabLabels.values.max() ?? 0) + 1
+        tabLabels[id] = n
+        // The oldest go once there are many: a tab that old is closed, or gets a new id.
+        if tabLabels.count > 5000 { for old in tabLabels.sorted(by: { $0.value < $1.value }).prefix(1000) { tabLabels[old.key] = nil } }
+        UserDefaults.vane.set(Dictionary(uniqueKeysWithValues: tabLabels.map { ($0.key.uuidString, $0.value) }), forKey: labelsKey)
         return "t\(n)"
     }
 
@@ -311,8 +352,15 @@ import VaneLiveFolders
         return rows
     }
 
+    /// The window of its own a page opened for `tab`, such as a site's sign-in.
+    static func popup(_ tab: Tab) -> WebsitePopupWindow? { WebsitePopupWindow.live.first { $0.tab === tab } }
+
     private static func everyHeldTab() -> [Located] {
-        stores().flatMap { store in
+        // Not a video or call window, which shows a page that has a tab already.
+        let popups = WebsitePopupWindow.live.filter { !$0.tab.isPrivate && !$0.isPictureInPicture }.compactMap { popup in
+            (popup.origin ?? front()).map { Located(tab: popup.tab, store: $0, space: nil) }
+        }
+        return popups + stores().flatMap { store in
             // A locked folder's tabs don't exist for an agent, as for extensions.
             store.everyTab.filter { !store.isTabLocked($0.id) }.map { tab in
                 let id = store.space(stashing: tab.id) ?? store.currentSpaceID
@@ -328,6 +376,7 @@ import VaneLiveFolders
     static func bySite(_ name: String) -> Bool { name.wholeMatch(of: /t\d+/) == nil && UUID(uuidString: name) == nil }
 
     static func tab(_ name: String, bySite: Bool = false, acts: Bool = true) throws -> (Tab, TabStore) {
+        if name == "active", let store = front(), let tab = store.active { return (tab, store) }
         let tabs = everyTab()
         if !bySite || !Self.bySite(name) {
             let id = name.hasPrefix("t") ? Int(name.dropFirst()).flatMap { n in tabLabels.first { $0.value == n }?.key }
@@ -346,6 +395,7 @@ import VaneLiveFolders
 
     /// `tab` also finds tabs in Spaces behind the window, which closing and moving don't reach.
     private static func onStrip(_ tab: Tab, _ store: TabStore) throws {
+        guard popup(tab) == nil else { throw ControlError.refused("\(label(tab: tab)) is a pop-up window, which has no place in the sidebar") }
         guard store.tabs.contains(where: { $0.id == tab.id }) else {
             throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
         }
@@ -367,7 +417,7 @@ import VaneLiveFolders
         let folder = stash.map { $0.pins.folder(holding: row) ?? $0.todayShape.folder(holding: row) }
             ?? found.store.pins.folder(holding: row) ?? found.store.todayShape.folder(holding: row)
         return ["id": label(tab: tab), "title": tab.title, "url": tab.currentURL?.absoluteString ?? "",
-                "space": found.space?.name ?? "", "kind": "\(tab.kind)", "window": label(window: found.store),
+                "space": found.space?.name ?? "", "kind": popup(tab) == nil ? "\(tab.kind)" : "popup", "window": label(window: found.store),
                 "active": found.store.current == tab.id && found.store.window != nil,
                 "folder": folder?.name ?? ""]
     }
@@ -402,6 +452,13 @@ import VaneLiveFolders
         return found.id
     }
 
+    /// Two folders of one name could neither be used nor told apart by it.
+    private static func unused(folder name: String, in store: TabStore) throws {
+        guard !store.pins.entries.compactMap(\.folder).contains(where: { !store.isTabLocked($0.id) && $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw ControlError.refused("a folder named \(name) already exists in this Space")
+        }
+    }
+
     private static func allSpaces() -> [Space] {
         ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
     }
@@ -434,6 +491,10 @@ import VaneLiveFolders
     /// Only web addresses: no javascript:, file: or Vane's own pages. One without a scheme gets
     /// the address bar's: http for a host on this Mac or network, https otherwise.
     static func webURL(_ text: String) throws -> URL {
+        // `/item/42` would open a site named `item`.
+        guard !text.hasPrefix("/"), !text.hasPrefix("?"), !text.hasPrefix("#") else {
+            throw ControlError.bad("\(text) is only a path; give the whole address (`vane browse get attr SEL href` prints a link's)")
+        }
         guard let url = Search.address(text), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme) || url.absoluteString == "about:blank" else {
             throw ControlError.refused("only http, https and about:blank can be opened")

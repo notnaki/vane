@@ -8,11 +8,11 @@ import SwiftUI
 @MainActor package final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
     package private(set) static var live: [WebsitePopupWindow] = []
     package let tab: Tab
-    private weak var origin: TabStore?
+    package private(set) weak var origin: TabStore?
     private let opener: Tab.ID?
     /// The page whose own `DocumentPictureInPicture` window this is.
     private(set) weak var page: Tab?
-    var isPictureInPicture: Bool { window is CallPopoutWindow }
+    package var isPictureInPicture: Bool { window is CallPopoutWindow }
     private var observation: AnyCancellable?
     private let location = NSTextField(labelWithString: "about:blank")
 

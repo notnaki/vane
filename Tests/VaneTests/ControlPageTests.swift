@@ -1,0 +1,404 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import vane
+@testable import VaneControl
+
+/// `vane browse …` against a page, asked and answered as the socket does: what an agent is
+/// shown, what its commands hit, and what it is told when something didn't work.
+/// The tab's web view sits in a window that is never ordered in.
+@MainActor final class ControlPageTests: XCTestCase {
+    private var window: NSWindow!
+    private var store: TabStore!
+    private var tab: Tab!
+
+    private func open(_ html: String) async throws {
+        TestEnvironment.prepare()
+        if store == nil {
+            store = TabStore(isPrivate: false, profileID: UUID(), session: [])
+            tab = store.newBlankTab(focus: false, loading: try XCTUnwrap(URL(string: "about:blank")))
+            try await loaded()
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = tab.web
+            self.window = window
+            let store = store!, tab = tab!
+            addTeardownBlock { @MainActor in window.contentView = nil; store.close(tab.id) }
+        }
+        tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://driver.test/")!), responseHTML: "<!doctype html><body>" + html)
+        for _ in 0..<500 where tab.web.url?.host() != "driver.test" { try await Task.sleep(for: .milliseconds(20)) }
+        try await loaded()
+    }
+
+    private func loaded() async throws {
+        for _ in 0..<500 where tab.web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(tab.web.isLoading)
+    }
+
+    private func answer(_ method: String, _ params: [String: Any]) async throws -> Any? {
+        let params = params.merging(["tab": ControlMethods.label(tab: tab)]) { own, _ in own }
+        return try await XCTUnwrap(ControlMethods.find("browse." + method)).run(ControlRequest(id: 1, method: "browse." + method, params: params))
+    }
+
+    /// What the command prints.
+    private func run(_ method: String, _ params: [String: Any] = [:]) async throws -> String {
+        let value = try await answer(method, params)
+        return (value as? [String: Any])?["text"] as? String ?? value as? String ?? "\(value ?? "null")"
+    }
+
+    /// What the command is refused with.
+    private func refusal(_ method: String, _ params: [String: Any], line: UInt = #line) async throws -> ControlError {
+        do { let text = try await run(method, params); XCTFail("took it: \(text)", line: line); return .bad("") }
+        catch let error as ControlError { return error }
+    }
+
+    private func page(_ js: String) async throws -> String { "\(try await PageDriver.evaluate(js, in: tab.web, world: .page) ?? "null")" }
+
+    private func list(_ more: [String: Any] = [:]) async throws -> String { try await run("snapshot", ["interactive": true].merging(more) { _, new in new }) }
+
+    private func contains(_ text: String, _ parts: String..., line: UInt = #line) {
+        for part in parts { XCTAssertTrue(text.contains(part), "no “\(part)” in:\n\(text)", line: line) }
+    }
+
+    // MARK: What a snapshot lists
+
+    func testWhatCanBeClickedIsListedWhereverItSits() async throws {
+        try await open("""
+            <h2><a href=/one>Result one</a></h2>
+            <div role=tablist><div role=tab tabindex=0>File.swift <button aria-label="Close file">x</button></div></div>
+            <div role=menu><div role=menuitemcheckbox aria-checked=true>Show hidden</div></div>
+            <ul role=tree><li role=treeitem>src</li></ul>
+            <table role=grid><tr><td role=gridcell tabindex=-1>14</td><td role=gridcell>plain</td></tr></table>
+            <ul role=listbox aria-label=Fruit><li role=option>Apple</li><li role=option>Pear</li></ul>
+            <div style="cursor:pointer" onclick="1"><b>Blue card</b> <span>details</span></div>
+            <div role=combobox aria-label=City><input name=city></div>
+            <button><span style="cursor:pointer">Inside a button</span></button>
+            """)
+        let text = try await list()
+        contains(text, #"link "Result one" [ref="#, #"tab "File.swift""#, #"button "Close file" [ref="#, #"menuitemcheckbox "Show hidden" [checked] [ref="#,
+                 #"treeitem "src" [ref="#, #"gridcell "14" [ref="#, #"option "Apple" [ref="#, #"option "Pear" [ref="#,
+                 #"clickable "Blue card details" [ref="#, #"listbox "Fruit""#, #"textbox"#)
+        XCTAssertFalse(text.contains("plain"), text)
+        XCTAssertFalse(text.contains(#"clickable "Inside"#), "the button around it is what's clicked:\n" + text)
+    }
+
+    func testAnElementSaysWhatItHoldsAndWhatItIs() async throws {
+        try await open("""
+            <div role=combobox aria-label=Delivery tabindex=0>Express</div>
+            <input type=password aria-label=Password value=hunter2><input type=password aria-label=Repeat>
+            <div contenteditable aria-label=Note>my draft</div>
+            <fieldset disabled><button>Pay</button></fieldset><button aria-disabled=true>Later</button>
+            <input name=email><button data-testid=cart-open><svg width=10 height=10></svg></button><button><i class="icon-trash"></i></button>
+            <iframe title="Card number" src="https://pay.test/card" width=300 height=60></iframe>
+            <p>\(String(repeating: "word ", count: 40))THE FEE IS 500 EUROS</p>
+            """)
+        let text = try await list()
+        contains(text, #"combobox "Delivery" value="Express""#, #"textbox "Password" [filled]"#, #"textbox "Note" value="my draft""#,
+                 #"button "Pay" [disabled]"#, #"button "Later" [disabled]"#, #"textbox hint="email""#, #"button hint="cart-open""#, #"button hint="trash""#,
+                 #"iframe "Card number""#, "pay.test/card")
+        XCTAssertFalse(text.contains("hunter2") || text.contains(#""Repeat" [filled]"#), text)
+        let all = try await run("snapshot")
+        contains(all, #"word…""#)
+    }
+
+    func testControlsWithTheSameNameSayWhichIsWhich() async throws {
+        try await open("""
+            <div><h3>Blue mug</h3><button>Add to basket</button></div><div><h3>Red mug</h3><button>Add to basket</button></div>
+            <button>Checkout</button>
+            """)
+        let text = try await list()
+        contains(text, #"button "Add to basket" [ref=e1] in "Blue mug""#, #"button "Add to basket" [ref=e2] in "Red mug""#)
+        XCTAssertFalse(text.contains(#"Checkout" [ref=e3] in"#), text)
+    }
+
+    func testBoxesWithoutANameSayWhichRowTheyAreIn() async throws {
+        try await open("<table><tr><td>Ada<td><input type=checkbox></tr><tr><td>Bob<td><input type=checkbox></tr></table>")
+        let list = try await list()
+        contains(list, #"checkbox [unchecked] [ref=e1] in "Ada""#, #"checkbox [unchecked] [ref=e2] in "Bob""#)
+    }
+
+    func testAHugePageIsListedAtOnceAndASlowOneInPart() async throws {
+        try await open("<table id=t></table><script>t.innerHTML = Array.from({length: 40000}, (_, i) => `<tr><td><a href=/${i}>row ${i}</a><td>${i}</tr>`).join('')</script>")
+        let start = Date.now, text = try await list()
+        // Reader's look at the page, which comes first, took half a minute of its own.
+        XCTAssertLessThan(Date.now.timeIntervalSince(start), 8)
+        contains(text, #"link "row 0""#, "more below")
+        // As on a page whose every element takes long.
+        _ = try await PageDriver.js(tab.web, "let now = 0; performance.now = () => now += 400")
+        contains(try await list(), #"link "row 0""#, "too big to list whole")
+    }
+
+    // MARK: What a selector picks
+
+    func testTextPicksTheControlWithThatNameAndNeverGuesses() async throws {
+        try await open("""
+            <p>Read more about deleting: Delete removes it.</p><a href=/news>More news</a>
+            <button onclick="document.title='deleted'">Delete</button><a href=/more>More</a>
+            <div><b>Ada</b><button>Remove</button></div><div><b>Bob</b><button>Remove</button></div>
+            <button onclick="document.title='in'">Sign&nbsp;in</button><button onclick="document.title='out'">Log <b>out</b></button>
+            <input type=submit value=Send>
+            """)
+        for (selector, want) in [("text=Delete", "deleted"), ("text=Sign in", "in"), ("text=Log out", "out")] {
+            _ = try await run("click", ["selector": selector])
+            let title = try await page("document.title")
+            XCTAssertEqual(title, want)
+        }
+        let href = try await run("get", ["what": "attr", "selector": "text=More", "name": "href"]), send = try await run("get", ["what": "value", "selector": "text=Send"])
+        XCTAssertEqual(href, "https://driver.test/more", "a whole address, which `open` takes")
+        XCTAssertEqual(send, "Send")
+        for selector in ["text=Remove", #"role=button[name="Remove"]"#] {
+            let error = try await refusal("click", ["selector": selector])
+            XCTAssertEqual(error.code, "ambiguous")
+            contains(error.message, "2 elements", #"[ref="#, #"in "Ada""#, #"in "Bob""#)
+        }
+        // A name alone is a CSS selector, for an element of that name.
+        contains(try await refusal("click", ["selector": "Remove"]).message, "text=Remove")
+    }
+
+    func testFindSaysHowManyItLeftOut() async throws {
+        try await open(String(repeating: "<button>Go</button>", count: 60))
+        contains(try await run("find", ["by": "role", "value": "button"]), "10 more")
+    }
+
+    // MARK: What a click did
+
+    func testAClickSaysWhatItShowed() async throws {
+        try await open("""
+            <button id=save onclick="out.textContent = 'Saved 3 files'">Save</button><p id=out></p>
+            <form><input type=email aria-label=Email value=nope required><button id=go>Send</button></form>
+            <button id=late onclick="setTimeout(() => out.textContent = 'Done', 400)">Later</button>
+            <button id=broken onclick="missing()">Export</button><button id=refused onclick="Promise.reject(Error('no rows'))">Export all</button>
+            """)
+        contains(try await run("click", ["selector": "#save"]), #"+ text "Saved 3 files""#)
+        contains(try await run("click", ["selector": "#go"]), #"textbox "Email" isn't valid"#)
+        contains(try await run("click", ["selector": "#late"]), #"+ text "Done""#)
+        contains(try await run("click", ["selector": "#save"]), #"Saved 3 files"#)
+        let idle = try await run("click", ["selector": "#save"])
+        XCTAssertEqual(idle, "ok (no changes)")
+        contains(try await run("click", ["selector": "#broken"]), "the page's script failed: ", "missing")
+        contains(try await run("click", ["selector": "#refused"]), "the page's script failed: ", "no rows")
+    }
+
+    func testAClickThatWouldHitSomethingElseIsRefused() async throws {
+        try await open("""
+            <button id=buy onclick="document.title='bought'">Buy</button><button id=side onclick="document.title='side'">Side</button>
+            <fieldset disabled><button id=off>Pay</button></fieldset>
+            <div role=dialog aria-label="Cookies" style="position:fixed;inset:0;background:#fff"><button onclick="this.parentElement.remove()">Accept all</button></div>
+            """)
+        let covered = try await refusal("click", ["selector": "#buy"])
+        XCTAssertEqual(covered.code, "covered")
+        contains(covered.message, "Cookies")
+        contains(covered.snapshot ?? "", "Accept all")
+        contains(try await run("click", ["selector": "text=Accept all"]), #"- button "Accept all""#, "(gone)")
+        contains(try await refusal("click", ["selector": "#off"]).message, "disabled")
+        _ = try await run("click", ["selector": "#buy"])
+        let title = try await page("document.title")
+        XCTAssertEqual(title, "bought")
+    }
+
+    func testWhatGoesIntoAFrameSaysThatItCanNotBeSeen() async throws {
+        try await open("<iframe id=card srcdoc='<body style=margin:0><input style=width:200px;height:40px>' width=300 height=60></iframe>")
+        contains(try await run("click", ["selector": "#card", "x": 50, "y": 20]), "inside the frame", "screenshot")
+        let typed = try await run("type", ["selector": "#card", "text": "no 4242"])
+        XCTAssertEqual(typed.components(separatedBy: "inside the frame").count, 2, "said once: \(typed)")
+        let kept = try await page("document.querySelector('iframe').contentDocument.querySelector('input').value")
+        XCTAssertEqual(kept, "no 4242")
+    }
+
+    func testAClickOnAPointAndADrag() async throws {
+        try await open("""
+            <canvas id=c width=200 height=100 style="border:0"></canvas><div id=knob style="width:20px;height:20px;background:red"></div><input id=f>
+            <script>c.onclick = e => document.title = [e.offsetX, e.offsetY].join();
+            let log = []; knob.onmousedown = e => { log = ['down']; onmousemove = e => log.push(e.clientX); onmouseup = e => { onmousemove = null; document.title = log[0] + (log.length > 3) + (log.at(-1) - 10 > 90); }; };</script>
+            """)
+        _ = try await run("click", ["selector": "#c", "x": 30, "y": 40])
+        let point = try await page("document.title")
+        XCTAssertEqual(point, "30,40")
+        _ = try await run("drag", ["selector": "#knob", "dx": 100, "dy": 0])
+        let dragged = try await page("document.title")
+        XCTAssertEqual(dragged, "downtruetrue")
+        _ = try await run("focus", ["selector": "#f"])
+        let focused = try await page("document.activeElement.id")
+        XCTAssertEqual(focused, "f")
+    }
+
+    func testThePointerReachesThePageAndAClickCountsAsThePersons() async throws {
+        try await open("""
+            <style>#sub { display: none } #menu:hover #sub { display: block }</style>
+            <div id=menu style="width:200px" onmousemove="document.title = 'moved'">Menu <a id=sub href=/x>Settings</a></div>
+            """)
+        contains(try await run("hover", ["selector": "#menu"]), #"+ - link "Settings""#)
+        let title = try await page("document.title")
+        XCTAssertEqual(title, "moved")
+        // The page's next download is then one the person's click asked for, not a second without one.
+        let before = AutoDownloads.lastInput
+        _ = try await run("click", ["selector": "#menu"])
+        XCTAssertGreaterThan(AutoDownloads.lastInput, before)
+    }
+
+    // MARK: Fields
+
+    func testTypingReachesWhatListensToKeys() async throws {
+        try await open("""
+            <input id=q onkeyup="out.textContent = 'suggest ' + q.value"><p id=out></p>
+            <div id=otp><input maxlength=1><input maxlength=1><input maxlength=1></div>
+            <script>for (const box of otp.children) box.oninput = () => box.value && box.nextElementSibling?.focus();</script>
+            <input id=s><textarea id=big></textarea>
+            """)
+        _ = try await run("fill", ["selector": "#q", "text": "ada l"])
+        let suggested = try await page("out.textContent")
+        XCTAssertEqual(suggested, "suggest ada l")
+        _ = try await run("type", ["selector": "#otp input", "text": "123"])
+        let code = try await page("[...otp.children].map(b => b.value).join('')")
+        XCTAssertEqual(code, "123")
+        // Keys would turn these into typographic ones.
+        _ = try await run("fill", ["selector": "#s", "text": #"say "hi" -- ok..."#])
+        let plain = try await page("s.value")
+        XCTAssertEqual(plain, #"say "hi" -- ok..."#)
+        let long = String(repeating: "0123456789", count: 10_000), start = Date.now
+        _ = try await run("fill", ["selector": "#big", "text": long])
+        let length = try await page("big.value.length")
+        XCTAssertEqual(length, "100000")
+        XCTAssertLessThan(Date.now.timeIntervalSince(start), 10)
+    }
+
+    func testAFieldThatCanNotTakeTheTextSaysSo() async throws {
+        try await open("""
+            <input id=box type=checkbox><select id=size><option value=m>Medium<option value=l disabled>Large<option value=tr>Turkey</select>
+            <input id=n type=number><input id=hide style="display:none"><button id=b>Delete account</button><a id=a href=/x>x</a>
+            <select id=off disabled><option>a<option>b</select><label>Shipping <select><option>Fast<option>Slow</select></label>
+            """)
+        contains(try await refusal("fill", ["selector": "#box", "text": "yes"]).message, "browse check")
+        contains(try await refusal("fill", ["selector": "#size", "text": "Medium"]).message, "browse select")
+        contains(try await refusal("fill", ["selector": "#n", "text": "abc"]).message, "number")
+        contains(try await refusal("fill", ["selector": "#hide", "text": "x"]).message, "hidden")
+        contains(try await refusal("check", ["selector": "#b"]).message, "button", "click")
+        contains(try await refusal("check", ["selector": "#a"]).message, "link")
+        contains(try await refusal("select", ["selector": "#size", "values": ["Mars"]]).message, "Mars", "Medium", "Turkey")
+        contains(try await refusal("select", ["selector": "#size", "values": ["Large"]]).message, "disabled")
+        contains(try await refusal("select", ["selector": "#off", "values": ["a"]]).message, "disabled")
+        contains(try await refusal("select", ["selector": "#size", "values": ["Medium", "Mars"]]).message, "Mars")
+        let picked = try await answer("select", ["selector": "#size", "values": ["turkey"]]) as? [String: Any]
+        XCTAssertEqual(picked?["result"] as? [String], ["tr"])
+        let labelled = try await answer("select", ["selector": "text=Shipping", "values": ["Slow"]]) as? [String: Any]
+        XCTAssertEqual(labelled?["result"] as? [String], ["Slow"], "a label means its field, as for fill")
+    }
+
+    func testTabReachesAButton() async throws {
+        try await open("<input id=a><button id=b>Go</button><input id=c>")
+        _ = try await run("focus", ["selector": "#a"])
+        _ = try await run("press", ["key": "Tab"])
+        let first = try await page("document.activeElement.id")
+        XCTAssertEqual(first, "b")
+        for alias in ["Return", "Esc", "enter", "Down", "del"] { XCTAssertNoThrow(try PageDriver.KeyPress(alias), alias) }
+        XCTAssertEqual(try PageDriver.KeyPress("Return").keyCode, try PageDriver.KeyPress("Enter").keyCode)
+    }
+
+    // MARK: Waiting, scrolling, scripts
+
+    func testWaitMeansWhatAPersonSees() async throws {
+        try await open("""
+            <div id=modal style="display:none">hi</div><p style="text-transform:uppercase">Welcome&nbsp;back</p><p id=busy>Loading</p>
+            <script>window.ready = 1; setTimeout(() => busy.remove(), 600)</script>
+            """)
+        _ = try await run("wait", ["text": "welcome back", "timeout": 3])
+        _ = try await run("wait", ["text": "Loading", "gone": true, "timeout": 5])
+        _ = try await run("wait", ["selector": "#busy", "gone": true, "timeout": 2])
+        _ = try await run("wait", ["fn": "window.ready", "pageWorld": true, "timeout": 2])
+        let hidden = try await refusal("wait", ["selector": "#modal", "timeout": 0.5])
+        XCTAssertEqual(hidden.code, "timeout")
+        contains(hidden.message, "hidden")
+        contains(try await refusal("wait", ["fn": "appReady", "timeout": 0.5]).message, "--page-world")
+        let both = try await refusal("wait", ["text": "Welcome", "url": "*/elsewhere", "timeout": 0.5])
+        XCTAssertEqual(both.code, "timeout", "every condition counts")
+        contains(try await refusal("wait", ["timeout": 5000]).message, "seconds")
+    }
+
+    func testScrollSaysWhereItIsNow() async throws {
+        try await open("<div id=list style='height:100px;overflow:auto'><div style='height:1000px'>x</div></div><div style='height:3000px'>y</div>")
+        contains(try await answer("scroll", ["selector": "#list", "dy": 500]).map { "\($0)" } ?? "", "y = 500")
+        contains(try await answer("scroll", ["to": "bottom"]).map { "\($0)" } ?? "", "y = 2")
+    }
+
+    func testEvalAnswersWithTheLastStatementAndNamesAnElement() async throws {
+        try await open("<button id=go class=big>Go</button><script>window.app = 7</script>")
+        func eval(_ js: String) async throws -> String { "\(try await answer("eval", ["js": js]) ?? "null")" }
+        for (js, want) in [("const a = 1; a + 1", "2"), ("const a = 2\na", "2"), ("let s = 'x;y'; s", "x;y"), ("const a = 1; // a; 9\na", "1"),
+                           ("const a = 1; return a", "1"), ("let n = 0; for (let i = 0; i < 3; i++) { n += i }", "<null>"),
+                           ("document.querySelector('#go')", #"<button id="go" class="big">"#)] {
+            let value = try await eval(js)
+            XCTAssertEqual(value, want, js)
+        }
+        contains(try await refusal("eval", ["js": "app"]).message, "--page-world")
+    }
+
+    /// A tab never shown gets a size to lay out in; one on its way into a window gets the window's.
+    func testAPageOnItsWayIntoTheWindowKeepsTheWindowsSize() async throws {
+        try await open("<p>hi</p>")
+        let web = tab.web
+        window.contentView = NSView()
+        web.frame = .zero
+        web.autoresizingMask = [.width, .height]
+        let host = NSView(frame: .zero)
+        host.addSubview(web)
+        _ = try await run("url")
+        host.setFrameSize(NSSize(width: 600, height: 400))
+        XCTAssertEqual(web.frame.size, NSSize(width: 600, height: 400))
+        web.removeFromSuperview()
+        web.frame = .zero
+        _ = try await run("url")
+        XCTAssertEqual(web.frame.size, NSSize(width: 1280, height: 800))
+    }
+
+    /// A page that comes up empty is still on its way: its own script fills it in.
+    func testAnEmptyPageIsWaitedFor() async throws {
+        try await open("<div id=app></div><script>setTimeout(() => app.innerHTML = '<button>Ready</button>', 1200)</script>")
+        let opened = try await PageDriver.opened(tab, ControlRequest(id: 1, method: "tabs.open", params: [:])) as? [String: Any]
+        contains(opened?["text"] as? String ?? "", "Ready")
+    }
+
+    /// `reload` counts as the person's, so what they said no to is asked again rather than dropped.
+    func testAReloadIsAsGoodAsAKeyPress() async throws {
+        try await open("<p>hi</p>")
+        let before = AutoDownloads.lastInput
+        _ = try await run("reload", ["noSnapshot": true])
+        XCTAssertGreaterThan(AutoDownloads.lastInput, before)
+    }
+
+    // MARK: Whose tab it is
+
+    func testAnAgentGoesOnWithTheTabItOpened() async throws {
+        try await open("<p>mine</p>")
+        func asked(by agent: String?) throws -> String? {
+            var request = ControlRequest(id: 1, method: "browse.text", params: [:])
+            request.agent = agent
+            _ = try ControlTabs.settle(&request)
+            return request.string("tab")
+        }
+        var opening = ControlRequest(id: 1, method: "open", params: [:])
+        opening.agent = "ada"
+        _ = try await PageDriver.opened(tab, opening, loading: false)
+        XCTAssertEqual(try asked(by: "ada"), ControlMethods.label(tab: tab))
+        XCTAssertNotEqual(try asked(by: "bob"), ControlMethods.label(tab: tab), "another agent has its own")
+        XCTAssertNotEqual(try asked(by: nil), ControlMethods.label(tab: tab), "a person means the tab in front")
+    }
+
+    // MARK: Two commands at once
+
+    func testCommandsOnOneTabTakeTurns() async throws {
+        try await open("<input id=name><input id=pass>")
+        let id = tab.id
+        var order: [String] = []
+        let first = try await ControlTurns.take(id)
+        let second = Task { let turn = try await ControlTurns.take(id); order.append("second"); ControlTurns.leave(id, turn) }
+        let given = Task { _ = try await ControlTurns.take(id) }
+        try await Task.sleep(for: .milliseconds(60))   // delay: long enough for either to have gone ahead, had the turn not held them
+        given.cancel()
+        order.append("first")
+        ControlTurns.leave(id, first)
+        try await second.value
+        XCTAssertEqual(order, ["first", "second"])
+        let next = try await ControlTurns.take(id)   // the one that gave up holds nobody back
+        ControlTurns.leave(id, next)
+    }
+}

@@ -84,6 +84,27 @@ import XCTest
         try await wait { self.window.attachedSheet == nil }
     }
 
+    /// Answered "no" unseen before: a page asking "Delete?" behind a certificate question got Cancel.
+    func testADialogBehindAnotherQuestionWaitsItsTurn() async throws {
+        let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        window.beginSheet(other) { _ in }
+        try await wait { self.window.attachedSheet === other }
+        let web = tab.web
+        let result = Task { @MainActor in try await web.evaluateJavaScript("String(confirm('Delete revision?'))") as? String }
+        try await wait { PageDialogSheets.question(tabID: self.tab.id)?.waits == true }
+        XCTAssertEqual(PageDialogSheets.question(tabID: tab.id)?.title, "Delete revision?")
+        window.endSheet(other)
+        try await wait { self.window.attachedSheet is StyledAlert.Panel }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertEqual(PageDialogSheets.question(tabID: tab.id)?.buttons, ["OK", "Cancel"])
+        // It came up by itself, so a click meant for the question before it doesn't answer it.
+        try await wait { (try? self.card(sheet).buttons[0].isEnabled) == true }
+        try press("OK", in: sheet)
+        let accepted = try await result.value
+        XCTAssertEqual(accepted, "true")
+    }
+
     func testAPromptsTextIsCutToWhatFitsAField() async throws {
         let (sheet, result) = try await open("prompt('Name?', 'a' + '\\u0301'.repeat(50000))?.length")
         try press("OK", in: sheet)
