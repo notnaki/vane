@@ -27,7 +27,7 @@ import XCTest
         var implicit = false
         var body: some View {
             Probe(model: model, animatableData: model.on ? 1 : 0)
-                .animation(implicit ? .linear(duration: 0.3) : nil, value: implicit && model.on)
+                .animation(implicit ? .linear(duration: 0.5) : nil, value: implicit && model.on)
         }
     }
     private struct Pushed: View {
@@ -46,7 +46,7 @@ import XCTest
         defer { window.isHidden = true }
         if push { model.path = [1] }
         try await drawn(0, model)
-        if implicit { model.on = true } else { withAnimation(.linear(duration: 0.3)) { model.on = true } }
+        if implicit { model.on = true } else { withAnimation(.linear(duration: 0.5)) { model.on = true } }
         try await drawn(1, model)
         return model.steps.count
     }
@@ -71,11 +71,13 @@ import XCTest
     }
 
     func testASheetAndAPushedScreenFollowTheirOwn() async throws {
-        let sheet = Model()
-        let inSheet = try await frames(Color.clear.sheet(isPresented: .constant(true)) { NavigationStack { List { Content(model: sheet) } }.motionPolicy() }, sheet)
-        XCTAssertEqual(inSheet, 0)
-        let pushed = Model()
-        let onPushed = try await frames(Pushed(model: pushed), pushed, push: true)
-        XCTAssertEqual(onPushed, 0)
+        for still in [false, true] {
+            let sheet = Model()
+            let inSheet = try await frames(Color.clear.sheet(isPresented: .constant(true)) { NavigationStack { List { Content(model: sheet) } }.motionPolicy() }, sheet, still: still)
+            XCTAssertEqual(inSheet == 0, still)
+            let pushed = Model()
+            let onPushed = try await frames(Pushed(model: pushed), pushed, still: still, push: true)
+            XCTAssertEqual(onPushed == 0, still)
+        }
     }
 }
