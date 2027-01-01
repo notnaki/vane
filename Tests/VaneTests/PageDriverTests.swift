@@ -87,6 +87,25 @@ import XCTest
         XCTAssertEqual(now, "ada,kept,note")
     }
 
+    /// The page gets a key only when it is done with the one before.
+    func testAWordIsInWhenTypingEndsHoweverSlowThePageOrVaneIs() async throws {
+        for (pageHeld, vaneHeld) in [(600, 0.0), (20, 1.2)] {
+            let web = try await page("<input id=a><script>addEventListener('keydown', () => { const t = Date.now(); while (Date.now() - t < \(pageHeld)); });</script>",
+                                     inWindow: true)
+            Timer.scheduledTimer(withTimeInterval: 0.03, repeats: false) { _ in Thread.sleep(forTimeInterval: vaneHeld) }
+            try await PageDriver.fill(css("#a"), "note", web)
+            let now = try await string(web, "return document.getElementById('a').value")
+            XCTAssertEqual(now, "note", "page held \(pageHeld) ms a key, Vane \(vaneHeld) s")
+        }
+    }
+
+    func testABoxThatASlowPageLeavesAsItWasIsNotSaidToBeTicked() async throws {
+        let web = try await page("<input id=box type=checkbox style='width:40px;height:40px' onclick='const t = Date.now(); while (Date.now() - t < 1300); return false'>",
+                                 inWindow: true)
+        do { try await PageDriver.check(css("#box"), true, web); XCTFail("said to be ticked") }
+        catch let error as ControlError { XCTAssertEqual(error.code, "page_error") }
+    }
+
     func testCheckTicksAStyledBoxAndSaysWhenItCannot() async throws {
         let hidden = "position:absolute;width:1px;height:1px;clip:rect(0 0 0 0);overflow:hidden"
         let web = try await page("""
