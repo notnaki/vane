@@ -99,7 +99,7 @@ import VaneControl
 
         // Settings' Install button: only looks here, since installing writes to the person's own home folder.
         let tools = await ControlHooks.agentTools(false)
-        try require(tools.state != nil, "the installer service looks for the command and the skill (\(tools.error ?? "\(String(describing: tools.state))"))")
+        try require(tools.state != nil, "the installer service looks for the command and the skill (\(tools.state?.rawValue ?? tools.error ?? "no answer"))")
 
         let opened = try await vane("open", base + "/form")
         let tabID = String(opened.out.prefix { $0 != "\n" })

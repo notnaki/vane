@@ -57,7 +57,8 @@ package enum WebAppBundle {
             if install { try run(vane, ["install"]) }
             return (try run(vane, ["install", "--check"]).trimmingCharacters(in: .whitespacesAndNewlines), nil)
         } catch let failure as RunFailure {
-            return (nil, failure.message.trimmingCharacters(in: .whitespacesAndNewlines))
+            let message = failure.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (nil, message.isEmpty ? "the vane command stopped before it was done" : message)
         } catch {
             return (nil, error.localizedDescription)
         }

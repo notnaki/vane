@@ -49,6 +49,8 @@ final class WebAppBundleTests: XCTestCase {
         let refused = WebAppBundle.agentTools(in: host, install: true)
         XCTAssertNil(refused.state)
         XCTAssertEqual(refused.error, "another program is there")
+        try vane("kill -9 $$")
+        XCTAssertEqual(WebAppBundle.agentTools(in: host, install: true).error?.isEmpty, false, "stopped without a word still gets a reason")
     }
 
     func testWebAppIDsHaveThePrefixAndExactlyTheHexDigits() {

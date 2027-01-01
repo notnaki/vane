@@ -19,7 +19,8 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
 
 Then put the command in place and give your agents the skill: click **Install** beside
 **Command and skill for agents**, just below that switch. It says **Installed** once both are there,
-and **Update** when a newer Vane has a newer skill, or Claude Code came to this Mac since. From a terminal:
+and **Update** when one part is missing or not this Vane's: a newer Vane has a newer skill, you moved Vane,
+or Claude Code came to this Mac since. From a terminal:
 
 ```sh
 /Applications/Vane.app/Contents/Helpers/vane install              # the same as the button
@@ -32,7 +33,8 @@ vane install --check                                             # installed, ou
 | The skill for Codex and other agents | `~/.agents/skills/vane/SKILL.md` |
 | The skill for Claude Code, if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` |
 
-Another program's `~/.local/bin/vane` is left alone, and the answer names it. Agents find the command there
+Another program's `~/.local/bin/vane` and another skill called `vane` are left alone, and the answer
+names them. Updating replaces Vane's own skill, with any changes you made to it. Agents find the command there
 by themselves; to type `vane` yourself, `~/.local/bin` must be on your `PATH`. One part at a time:
 `vane install-cli`, `vane skills install --target claude-code|codex|general` (`--project` puts
 the skill in the current folder instead) and `vane skills get`, which prints it.

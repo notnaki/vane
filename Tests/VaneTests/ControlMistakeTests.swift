@@ -138,7 +138,7 @@ final class ControlMistakeTests: XCTestCase {
         XCTAssertEqual(try CLI.install(home: home, me: me), [link, general, claude])
         XCTAssertEqual(CLI.installed(home: home, me: me), .installed)
 
-        try Data("an older Vane's skill".utf8).write(to: URL(fileURLWithPath: claude))
+        try Data((Skill.text + "\n- A line from an older Vane.").utf8).write(to: URL(fileURLWithPath: claude))
         XCTAssertEqual(CLI.installed(home: home, me: me), .outdated)
         _ = try CLI.install(home: home, me: me)
         let moved = "/Users/ada/Applications/Vane.app/Contents/Helpers/vane"
@@ -160,6 +160,21 @@ final class ControlMistakeTests: XCTestCase {
         }
         XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link), other)
         XCTAssertFalse(files.fileExists(atPath: home + "/.agents"), "all of it or none")
+
+        try files.removeItem(atPath: link)
+        let skill = home + "/.agents/skills/vane/SKILL.md", theirs = "---\nname: vane\ndescription: Reads weather vanes.\n---\n"
+        try files.createDirectory(atPath: home + "/.agents/skills/vane", withIntermediateDirectories: true)
+        try Data(theirs.utf8).write(to: URL(fileURLWithPath: skill))
+        XCTAssertEqual(CLI.installed(home: home, me: me), .missing)
+        for install in [{ _ = try CLI.install(home: home, me: me) },
+                        { _ = try CLI.installSkill(target: "codex", project: false, home: home, cwd: home) }] {
+            XCTAssertThrowsError(try install()) {
+                guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }
+                XCTAssertTrue(message.contains(skill), message)
+            }
+        }
+        XCTAssertEqual(try String(contentsOfFile: skill, encoding: .utf8), theirs)
+        XCTAssertNil(try? files.destinationOfSymbolicLink(atPath: link), "all of it or none")
     }
 
     func testAMissingDataFolderIsNotAVaneThatIsOff() {

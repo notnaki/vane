@@ -850,6 +850,7 @@ enum CLI {
     static func installSkill(target: String, project: Bool, home: String, cwd: String) throws -> String {
         guard let folder = skillFolder(target) else { throw Failure.refused("--target claude-code, codex or general") }
         let directory = (project ? cwd : home) + "/" + folder
+        try refuseAnotherSkill(directory)
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let file = directory + "/SKILL.md"
         try Data(Skill.text.utf8).write(to: URL(fileURLWithPath: file))
@@ -875,9 +876,18 @@ enum CLI {
     /// A link an installed Vane made, wherever that Vane was.
     private static func isOurs(_ destination: String) -> Bool { destination.hasSuffix(".app/Contents/Helpers/vane") }
 
-    /// `vane install`: the command and the skill at once. Settings' Install button runs it too.
+    /// What every Vane's skill has said of itself; a `vane` skill without it is someone else's.
+    private static func isOurSkill(_ text: String) -> Bool { text.contains("description: Drive the Vane browser") }
+    private static func refuseAnotherSkill(_ directory: String) throws {
+        let file = directory + "/SKILL.md"
+        guard FileManager.default.fileExists(atPath: file), (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) != true else { return }
+        throw Failure.refused("\(file) is another skill called vane; move it out of the way first")
+    }
+
+    /// `vane install`: the command and the skill at once, or neither. Settings' Install button runs it too.
     static func install(home: String, me: String? = me) throws -> [String] {
-        try [installCLI(home: home, me: me)] + agents(home: home).map { try installSkill(target: $0, project: false, home: home, cwd: home) }
+        for folder in agents(home: home).compactMap(skillFolder) { try refuseAnotherSkill("\(home)/\(folder)") }
+        return try [installCLI(home: home, me: me)] + agents(home: home).map { try installSkill(target: $0, project: false, home: home, cwd: home) }
     }
 
     /// `vane install --check`: whether the link leads to this Vane and the skills are its own.
@@ -885,7 +895,7 @@ enum CLI {
         let link = try? FileManager.default.destinationOfSymbolicLink(atPath: home + "/.local/bin/vane")
         let skills = agents(home: home).compactMap(skillFolder).map { try? String(contentsOfFile: "\(home)/\($0)/SKILL.md", encoding: .utf8) }
         if link != nil, link == me, skills.allSatisfy({ $0 == Skill.text }) { return .installed }
-        return link.map(isOurs) == true || skills.contains { $0 != nil } ? .outdated : .missing
+        return link.map(isOurs) == true || skills.contains { $0.map(isOurSkill) == true } ? .outdated : .missing
     }
 
     /// `~/.local/bin/vane` → this binary inside Vane.app.

@@ -21,10 +21,13 @@ struct AgentToolsRow: View {
             }
         }
         .task {
-            let found = await ControlHooks.agentTools(false).state
-            if !looked { state = found; looked = true }
+            let found = await ControlHooks.agentTools(false)
+            guard !looked else { return }
+            state = found.state
+            problem = found.error.map { "Couldn’t check whether they are installed: \($0)" }
+            looked = true
         }
-        if let problem { Footnote("Couldn’t install them: \(problem)") }
+        if let problem { Footnote(problem) }
         Footnote("Adds the vane command to ~/.local/bin and a skill that teaches Claude Code, Codex and other agents to use it. They still need the switch above to be on.")
     }
 
@@ -35,9 +38,10 @@ struct AgentToolsRow: View {
             Motion.animate(Look.quick) {
                 working = false
                 state = answer.state ?? state
-                problem = answer.state == .installed ? nil : answer.error ?? "Vane looked afterwards and they weren’t there."
+                problem = answer.state == .installed ? nil
+                    : "Couldn’t install them: \(answer.error ?? "Vane looked afterwards and they weren’t there.")"
             }
-            axAnnounce(problem.map { "Couldn’t install them: \($0)" } ?? "Installed")
+            axAnnounce(problem ?? "Installed")
         }
     }
 }
