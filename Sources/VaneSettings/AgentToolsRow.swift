@@ -116,9 +116,12 @@ struct AgentToolsRow: View {
         guard !working else { return }
         working = true
         let asked = ticked, answer = await ControlHooks.agentTools(asked)
+        // It may have stopped halfway, so what is there now is looked up, not assumed.
+        var now = answer.tools
+        if now == nil { now = await ControlHooks.agentTools(nil).tools }
         Motion.animate(Look.quick) {
             working = false
-            tools = answer.tools ?? tools
+            tools = now ?? tools
             problem = answer.tools == .init(state: .installed, agents: asked) ? nil
                 : "Couldn’t install them: \(answer.error ?? "Vane looked afterwards and they weren’t there.")"
         }

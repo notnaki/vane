@@ -45,13 +45,30 @@ import XCTest
         await choice.install()
         XCTAssertEqual(shows(choice), ["✓ Installed", "Claude Code"])
         XCTAssertNil(choice.problem)
-        XCTAssertEqual(asked, [nil, [.claudeCode, .others], [.claudeCode], [.claudeCode]])
+        XCTAssertEqual(asked, [nil, [.claudeCode, .others], [.claudeCode], nil, [.claudeCode]], "it looks again after the one that failed")
 
         // Opened again later, the ticks are what is on this Mac; an older Vane's is offered an update.
         disk.state = .outdated
         let later = AgentToolsChoice()
         await later.look()
         XCTAssertEqual(shows(later), ["Update", "Claude Code"])
+    }
+
+    func testAfterAnInstallThatStoppedHalfwayItLooksAgain() async {
+        let was = ControlHooks.agentTools; defer { ControlHooks.agentTools = was }
+        var disk = Tools(state: .installed, agents: [.claudeCode])
+        ControlHooks.agentTools = { pick in
+            guard pick != nil else { return (disk, nil) }
+            disk.agents = [.claudeCode, .others]
+            return (nil, "no permission")
+        }
+        let choice = AgentToolsChoice()
+        await choice.look()
+        choice.toggle(.others)
+        await choice.install()
+        XCTAssertEqual(choice.problem?.contains("no permission"), true)
+        choice.toggle(.others)
+        XCTAssertEqual(choice.button, "Update", "the others have it now, so there is something to take away")
     }
 
     func testALateLookLeavesTheTicksAlone() async {

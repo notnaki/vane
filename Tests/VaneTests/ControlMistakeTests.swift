@@ -214,6 +214,15 @@ final class ControlMistakeTests: XCTestCase {
             _ = try CLI.install(home: home, only: ["general", "claude-code"], me: me)
             XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code", "\(link): and back again")
         }
+        // A link that leads nowhere until the skill is written: what was just written isn't taken away again.
+        for (link, target, only) in [(".claude", ".agents", nil), (".claude/skills", "../.agents/./skills", ["general"])] as [(String, String, [String]?)] {
+            let home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
+            defer { try? files.removeItem(atPath: home) }
+            try files.createDirectory(atPath: ((home + "/" + link) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try files.createSymbolicLink(atPath: home + "/" + link, withDestinationPath: target)
+            XCTAssertEqual(try CLI.install(home: home, only: only, me: me), [home + "/.local/bin/vane", home + "/.agents/skills/vane/SKILL.md"], link)
+            XCTAssertEqual(CLI.installed(home: home, me: me).line, "installed: general, claude-code", link)
+        }
         // A link that leads to itself is an error, not a hang.
         let home = NSTemporaryDirectory() + "vane-install-" + UUID().uuidString
         defer { try? files.removeItem(atPath: home) }

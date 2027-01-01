@@ -36,10 +36,10 @@ vane install --check                                             # installed, ou
 | The skill for Claude Code, ticked at first if you have a `~/.claude` folder | `~/.claude/skills/vane/SKILL.md` | `claude-code` |
 | The skill for Codex and other agents, ticked at first | `~/.agents/skills/vane/SKILL.md` | `general` |
 
-Codex, Cursor, Copilot, Antigravity and OpenCode all read that last folder, so they get the skill together;
-some, like OpenCode, read Claude Code's as well. `--only claude-code,general` is both and `--only none` neither.
-Vane's skill is taken away from an agent you leave out, and a later `vane install` keeps to your choice
-(after `none` it starts over, with the agents here).
+Codex, Cursor, Copilot, OpenCode and Antigravity (its app and CLI) all read that last folder, so they get the
+skill together; Cursor and OpenCode read Claude Code's as well, and Claude Code only its own.
+`--only claude-code,general` is both and `--only none` neither. Vane's skill is taken away from an agent you
+leave out, and a later `vane install` keeps to your choice (after `none` it starts over, with the agents here).
 
 Another program's `~/.local/bin/vane` and another skill called `vane` are left alone, and the answer
 names them. Updating replaces Vane's own skill, and leaving an agent out deletes it, with any changes you made

@@ -923,8 +923,11 @@ enum CLI {
         if only != nil, let one = chosen.first, let other = dropped.first, real(file(one)) == real(file(other)) {
             throw Failure.refused("\(file(one)) and \(file(other)) lead to the same place on this Mac, so these agents get the skill together or not at all")
         }
+        func hasOurs(_ file: String) -> Bool { (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) == true }
+        // Before anything is written: a link that leads nowhere yet may lead to what is written next.
+        let leaving = dropped.map { file($0) }.filter(hasOurs)
         var done = try [installCLI(home: home, me: me)] + chosen.map { try installSkill(target: $0, project: false, home: home, cwd: home) }
-        for file in dropped.map({ file($0) }) where (try? String(contentsOfFile: file, encoding: .utf8)).map(isOurSkill) == true {
+        for file in leaving where hasOurs(file) {  // still: the two may have been one
             try FileManager.default.removeItem(atPath: file)
             rmdir((file as NSString).deletingLastPathComponent)  // only when nothing else is in it
             done.append("removed " + file)
