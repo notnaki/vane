@@ -416,12 +416,13 @@ enum PageScript {
             const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
             for (let node; node = texts.nextNode();) {
               const around = node.parentElement, owner = /[\p{L}\p{N}]/u.test(node.data) && shown(around) && control(around);
-              if (owner === false || owner && owner !== el && holds(el, owner) || /icon|symbol/i.test(getComputedStyle(around).fontFamily)) continue;
+              if (owner === false || owner && owner !== el && holds(el, owner) || /^[^,]*(icon|symbol)/i.test(getComputedStyle(around).fontFamily)) continue;
+              // In view first: what is scrolled away lies under something else, or nowhere.
+              around.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
               const range = document.createRange();
               range.selectNodeContents(node);
               const b = range.getClientRects()[0], hit = b && under(b.left + b.width / 2, b.top + b.height / 2);
-              // Nothing there is out of view, and not to be had at all when it is left of the page or above it.
-              if (b?.width && (hit ? holds(around, hit) : b.right + scrollX > 0 && b.bottom + scrollY > 0)) return range;
+              if (b?.width && hit && holds(around, hit)) return range;
             }
             return null;
           };

@@ -264,6 +264,7 @@ import XCTest
     /// A row, a folder or a card is clicked on its own words, not on the buttons in it; what only holds one presses it, and says so.
     func testAClickOnARowDoesNotPressWhatIsInIt() async throws {
         try await open("""
+            <style>body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol" }</style>
             <div id=row onclick="document.title='row'" style="cursor:pointer;width:300px;height:40px;text-align:center">Mug
               <button onclick="event.stopPropagation(); document.title='deleted'" style="width:120px;height:40px">Delete</button></div>
             <div role=row tabindex=0 id=spoken onclick="document.title='spoken'" style="position:relative;display:flex;width:300px;height:40px">
@@ -351,10 +352,13 @@ import XCTest
             <style>ul { list-style: none; padding-left: 24px } .row { display: flex; padding: 4px } .label { width: 100% }</style>
             <div role=tree style="width:120px"><div role=treeitem id=leaf style="display:flex;padding:0 0 4px"><span style="width:24px"></span><span id=words style="flex:1;cursor:pointer">parent 1</span></div></div>
             <ul role=tree style="width:300px"><li role=treeitem aria-expanded=true id=open><div class=row id=head><div><svg width=10 height=10></svg></div><div class=label>Docs</div></div><ul role=group>\(children)</ul></li></ul>
+            <header style="height:100px">Header</header>
+            <div style="height:200px;overflow:auto"><ul role=tree><li role=treeitem aria-expanded=true id=under onclick="document.title='under'"><div>lib</div><ul role=group>\(String(repeating: children, count: 2))</ul></li></ul></div>
+            <div style="height:300px;overflow:auto"><ul role=tree><li role=treeitem aria-expanded=true id=tall onclick="document.title='tall'"><div>src</div><ul role=group>\(String(repeating: children, count: 12))</ul></li></ul></div>
             <script>words.addEventListener('click', () => document.title = 'leaf'); head.addEventListener('click', () => document.title = 'docs')
-            for (const it of document.querySelectorAll('.it')) it.addEventListener('click', () => document.title = 'child')</script>
+            for (const it of document.querySelectorAll('.it')) it.addEventListener('click', e => { e.stopPropagation(); document.title = 'child' })</script>
             """)
-        for (selector, word) in [("#leaf", "leaf"), ("text=parent 1", "leaf"), ("#open", "docs"), ("text=Docs", "docs")] {
+        for (selector, word) in [("#leaf", "leaf"), ("text=parent 1", "leaf"), ("#open", "docs"), ("text=Docs", "docs"), ("#tall", "tall"), ("#under", "under")] {
             _ = try await page("document.title = ''")
             let text = try await run("click", ["selector": selector])
             let title = try await page("document.title")
