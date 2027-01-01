@@ -178,7 +178,7 @@ enum PageScript {
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
             const box = boxOf(el), aria = box.getAttribute('aria-checked');
-            return 'checked' in box ? box.checked : aria && aria === 'true';
+            return box.localName === 'input' && ['checkbox', 'radio'].includes(box.type) ? box.checked : aria && aria === 'true';
           };
           const ticked = el => !!state(el);
           const disabled = el => el.localName !== 'form' && boxOf(el).matches(':disabled');

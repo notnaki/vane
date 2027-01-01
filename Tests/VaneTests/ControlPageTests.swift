@@ -372,6 +372,7 @@ import XCTest
         contains(try await refusal("fill", ["selector": "#hide", "text": "x"]).message, "hidden")
         contains(try await refusal("check", ["selector": "#b"]).message, "button", "click")
         contains(try await refusal("check", ["selector": "#a"]).message, "link")
+        contains(try await refusal("check", ["selector": "#n"]).message, "that is a spinbutton, not a checkbox")
         contains(try await refusal("select", ["selector": "#size", "values": ["Mars"]]).message, "Mars", "Medium", "Turkey")
         contains(try await refusal("select", ["selector": "#size", "values": ["Large"]]).message, "disabled")
         contains(try await refusal("select", ["selector": "#off", "values": ["a"]]).message, "disabled")
