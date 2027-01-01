@@ -46,6 +46,9 @@ RULES = {
     "motion": ("Animations must stop for Reduce Motion and Battery Saver.",
                "Use Motion.animate(…) { … }, or pass `Motion.reduced ? nil : …` as the animation.",
                "docs/agents/ui-motion.md"),
+    "motion-ios": ("The iPhone root's Reduce Motion filter doesn't reach a sheet, a cover or a pushed screen: it keeps animating.",
+                   "Put `.motionPolicy()` on the view it shows.",
+                   "docs/agents/ui-motion.md"),
     "test-sleep": ("A fixed sleep guesses when something is ready: too short on a busy runner, wasted time elsewhere.",
                    "Poll the condition in a bounded loop. If the delay itself is what is tested, say why on the "
                    "same line: `// delay: <reason>`.",
@@ -116,6 +119,16 @@ def enclosing(code, position):
             yield start, header
             if re.search(r"\b(?:func|init|var|deinit|subscript)\b", header):
                 return
+
+
+def call(code, start):
+    """A call's arguments and first trailing closure, from just after its name."""
+    depth = 0
+    for i in range(start, len(code)):
+        depth += {"(": 1, "{": 1, ")": -1, "}": -1}.get(code[i], 0)
+        if not depth and (code[i] == "}" or code[i] == ")" and not re.match(r"\s*\{", code[i + 1:i + 200])):
+            return code[start:i + 1]
+    return code[start:]
 
 
 def statement(code, end):
@@ -266,6 +279,15 @@ class Check:
                 # The check may come earlier in the function: a guard, or the animation's own `let`.
                 if not re.search(r"Motion\.|\b\w*[rR]educe(?:d|Motion|dMotion)\b|\bmotion\(", code[start:end]):
                     self.fail("motion", path, line, "withAnimation without a Reduce Motion check.")
+        # ponytail: one policy anywhere in the block is enough, so one inside another's block can cover for it.
+        for path in self.paths:
+            if not path.startswith("iOS/Vane/") or not path.endswith(".swift"):
+                continue
+            code = code_only(self.read(path))
+            for m in re.finditer(r"\.(?:sheet|fullScreenCover|popover|navigationDestination)\b(?=\s*[({])|\b(?:NavigationLink|UIHostingController)\b(?=\s*[({])", code):
+                shown = call(code, m.end())
+                if not re.search(r"\.motionPolicy\(\)", shown) and not re.match(r"\s*\([^{]*\bvalue:", shown):
+                    self.fail("motion-ios", path, code.count("\n", 0, m.start()) + 1, f"{m[0]} without .motionPolicy().")
 
     def calls(self, path, line, text, rx):
         """Where `rx` occurs in the code of an added line, as (the file's code, offset)."""

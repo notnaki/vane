@@ -31,6 +31,7 @@ GOOD = {
     "README.md": "# Vane\n\nTurn on **Quiet mode**.\n",
     # Named by check-rules.py, so check-modules.py wants them to exist.
     "Sources/Vane/Motion.swift": "",
+    "iOS/Vane/Views.swift": "import SwiftUI\n",
     "Sources/VaneMedia/TabShareCapture.swift": "var link: CADisplayLink?\n",
     ".github/workflows/release.yml": "name: release\n",
 }
@@ -54,6 +55,11 @@ BREAKS = [
     ("motion", "Sources/Vane/Tabs.swift", "func a() {\n    withAnimation(.easeOut) { model.motionShown = list.reduce(0, +) }\n}\n"),
     ("motion", "Sources/Vane/Tabs.swift", "func a() { if Motion.reduced { } }\nfunc b() {\n    withAnimation { on = true }\n}\n"),
     ("motion", "Sources/Vane/Tabs.swift", "struct V {\n    let a = Motion.reduced\n    func b(x: Int,\n           y: Int) {\n        withAnimation(.easeOut) { on = true }\n    }\n}\n"),
+    ("motion-ios", "iOS/Vane/Views.swift", ".sheet(isPresented: $on) { Settings() }\n.motionPolicy()\n"),
+    ("motion-ios", "iOS/Vane/Views.swift", ".fullScreenCover(isPresented: $on, onDismiss: { off() }) {\n    Scanner { code in go(code) } // .motionPolicy()\n}\n"),
+    ("motion-ios", "iOS/Vane/Views.swift", "NavigationLink { History() } label: { Text(title).motionPolicy() }\n"),
+    ("motion-ios", "iOS/Vane/Views.swift", ".navigationDestination(for: Int.self) { Page($0) }\n"),
+    ("motion-ios", "iOS/Vane/Views.swift", "let c = UIHostingController(rootView: Page())\n"),
     ("access-package", "Sources/VaneAI/Install.swift", "nonisolated public func open() {}\n"),
     ("access-package", "Sources/VaneAI/Install.swift", "public nonisolated(unsafe) static var open = 1\n"),
     ("hook-location", "Sources/Vane/Tabs.swift", "    static package nonisolated(unsafe) var ask: () -> Void = {}\n"),
@@ -88,6 +94,9 @@ PASSES = [
     ("Tests/VaneTests/TabTests.swift", f"while !tabs.contains(where: {{ $0.ready }}) {{ {SLEEP} }}\nwhile now < deadline,\n      loading {{ {SLEEP} }}\nwhile !a\n      && b {{ {SLEEP} }}\n"),
     ("Sources/Vane/Tabs.swift", ('"Quiet mode"', '" · Quiet mode"')),
     ("docs/BROWSING.md", "[a](<BROWSING.md>) [b](/docs/BROWSING.md#fonts-and-colours)\n\n```mermaid\n```\n"),
+    ("iOS/Vane/Views.swift", ".sheet(isPresented: $on, onDismiss: { off() }) { if on { Settings().motionPolicy() } }\n"
+     "NavigationLink(\"History\") {\n    History { dismiss() }.motionPolicy()\n}\nNavigationLink(value: 1) { Text(title) }\n"
+     "UIHostingController(rootView: Page().motionPolicy())\n// .sheet(isPresented: $on) { Settings() }\n"),
     ("docs/images/fine.webp", WEBP + b"\x40\x06" + bytes(9)),
     ("scripts/clean.sh", 'kill -TERM "$pid"\n'),
     ("Sources/VaneAI/Install.swift", 'SettingsRow("Fonts") {}\n'),
