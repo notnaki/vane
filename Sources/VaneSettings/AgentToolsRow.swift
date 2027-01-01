@@ -10,7 +10,7 @@ struct AgentToolsRow: View {
 
     var body: some View {
         SettingsRow("Command and skill for agents", icon: "square.and.arrow.down", tint: .blue) {
-            HStack(spacing: Look.inset) {
+            HStack(spacing: Look.inset * 1.5) {
                 Button(action: toggle) {
                     HStack(spacing: 5) {
                         Text(choice.summary)
