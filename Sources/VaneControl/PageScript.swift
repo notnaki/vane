@@ -4,8 +4,14 @@ enum PageScript {
     /// it; `key` numbers elements for refs, per document. An error that starts with `later: `
     /// may be over in a moment (something in the way, a field still hidden): `PageDriver.js`
     /// tries again for a while before it reports it.
+    ///
+    /// The page can't reach this world, as long as this never runs the page's own functions:
+    /// `caller` would give one the function it was called from, and with that, `V`. Strict
+    /// functions have no `caller`, in case one is run all the same. `V` is kept under a symbol:
+    /// any name on `window` may be an element's id.
     static let library = #"""
-        const V = window.__vaneControl ??= (() => {
+        const V = window[Symbol.for('vane-control')] ??= (() => {
+          'use strict';
           const doc = Math.random().toString(36).slice(2) + performance.now().toString(36), keys = new WeakMap(), els = new Map();
           let next = 1;
           const key = el => { let k = keys.get(el); if (!k) { k = next++; keys.set(el, k); els.set(k, new WeakRef(el)); } return k; };
@@ -18,6 +24,12 @@ enum PageScript {
           // A cut is marked, so what is missing never passes for the end.
           const clean = (s, most = 120) => { s = squash(s); return s.length > most ? s.slice(0, most - 1).trimEnd() + '…' : s; };
           const parent = el => el.parentElement || el.getRootNode().host || null;
+          // A form answers `form.title`, `form.children`, … with its field of that name, so what any
+          // element may be asked goes by attribute or by selector.
+          const children = el => el.localName === 'form' ? [...el.querySelectorAll(':scope > *')] : [...el.children];
+          const titled = el => el.getAttribute('title');
+          const inIt = (el, other) => Node.prototype.contains.call(el, other);
+          const boxOf = el => el.localName === 'label' && el.control || el;
           const types = {checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button', reset: 'button',
                          image: 'button', range: 'slider', search: 'searchbox', number: 'spinbutton', hidden: null, file: 'button'};
           const tags = {BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', IMG: 'img', NAV: 'navigation',
@@ -72,25 +84,36 @@ enum PageScript {
             const root = el.getRootNode(), by = el.getAttribute('aria-labelledby');
             return by ? clean(by.split(/\s+/).map(id => root.getElementById?.(id)?.textContent || '').join(' ')) : '';
           };
+          // `el.labels[0]`, without going through the page for each of thousands of elements.
+          let labels = null;
+          const labelOf = el => {
+            if (!labels) {
+              labels = new Map();
+              for (const label of deep('label')) if (label.control && !labels.has(label.control)) labels.set(label.control, label);
+              queueMicrotask(() => labels = null);   // the page may change once this is done
+            }
+            return labels.get(el);
+          };
           const name = (el, inner = []) => {
             const said = labelled(el);
             if (said) return said;
-            if (el.labels?.length) { const label = clean(textBut(el.labels[0], [el])); if (label) return label; }
+            const written = labelOf(el), label = written && clean(textBut(written, [el]));
+            if (label) return label;
             if (el.localName === 'img') return clean(el.alt || el.title);
             if (el.localName === 'iframe') return clean(el.title || el.name);
             if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type)) return clean(el.value || el.title || {submit: 'Submit', reset: 'Reset'}[el.type]);
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag(el))) return clean(el.placeholder || el.alt || el.title);
-            if (editable(el)) return clean(el.getAttribute('aria-placeholder') || el.dataset.placeholder || el.title);
+            if (editable(el)) return clean(el.getAttribute('aria-placeholder') || el.dataset.placeholder || titled(el));
             const r = role(el);
-            if (holders.has(r) || r === 'combobox') return clean(el.title);
+            if (holders.has(r) || r === 'combobox') return clean(titled(el));
             const text = clean(inner.length ? textBut(el, inner) : el.innerText || el.textContent);
             if (text) return text;
             // Only a picture in it, which may have a name.
             for (const part of el.querySelectorAll('[aria-label], img[alt], [title]')) {
-              const own = clean(part.getAttribute('aria-label') || part.alt || part.title);
+              const own = clean(part.getAttribute('aria-label') || part.getAttribute('alt') || titled(part));
               if (own) return own;
             }
-            return clean(el.title);
+            return clean(titled(el));
           };
           // What the page's author calls something it gives people no name for.
           const hint = el => {
@@ -98,7 +121,7 @@ enum PageScript {
             const icon = parts.map(p => /(?:^|\s)(?:fa|bi|ti|mdi|icon|glyphicon|lucide|octicon)-([a-z][\w-]{1,40})/i.exec(p.getAttribute('class') || '')?.[1]
               || /#(?:icon-)?([\w-]{2,40})$/.exec(p.localName === 'use' && p.getAttribute('href') || '')?.[1]
               || /([^/?#]{2,40})\.\w{2,5}(?:[?#].*)?$/.exec(p.localName === 'img' && !/^data:/.test(p.getAttribute('src') || '') && p.getAttribute('src') || '')?.[1]);
-            return clean([el.getAttribute('name'), el.getAttribute('data-testid'), ...icon, el.id, el.localName === 'input' && !['text', 'checkbox', 'radio'].includes(el.type) && el.type]
+            return clean([el.getAttribute('name'), el.getAttribute('data-testid'), ...icon, el.getAttribute('id'), el.localName === 'input' && !['text', 'checkbox', 'radio'].includes(el.type) && el.type]
               .find(s => s && /[a-z]{2}/i.test(s)) || '', 40);
           };
           // A password field's value is never read out.
@@ -154,11 +177,11 @@ enum PageScript {
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
-            const box = el.control || el, aria = box.getAttribute('aria-checked');
+            const box = boxOf(el), aria = box.getAttribute('aria-checked');
             return 'checked' in box ? box.checked : aria && aria === 'true';
           };
           const ticked = el => !!state(el);
-          const disabled = el => (el.control || el).matches(':disabled');
+          const disabled = el => el.localName !== 'form' && boxOf(el).matches(':disabled');
           const describe = (el, depth, {r = role(el), called = name(el), ref = interactive.has(r)} = {}) => {
             const out = {depth, role: r || 'text', name: called};
             if (ref) {
@@ -194,7 +217,7 @@ enum PageScript {
                 if (performance.now() > end) return;
                 const others = [group[i - 1]?.el, group[i + 1]?.el].filter(Boolean);
                 let scope = el;
-                for (let up = parent(el); up && !others.some(other => up.contains(other)); up = parent(up)) scope = up;
+                for (let up = parent(el); up && !others.some(other => inIt(up, other)); up = parent(up)) scope = up;
                 if (scope === el) return;
                 const title = [...scope.querySelectorAll('h1, h2, h3, h4, h5, h6, [role=heading], legend, caption, th, strong, b')]
                   .find(t => !el.contains(t) && shown(t) && squash(t.textContent));
@@ -237,7 +260,7 @@ enum PageScript {
                 // In a button, a heading or a short card only the controls are news: its name has the rest.
                 const leaf = within || control && !holders.has(r) || r === 'heading' || r === 'img'
                   || plain && squash(el.textContent).length <= 120;
-                for (const child of [...el.children, ...(el.shadowRoot?.children || [])]) walk(child, depth + (listed ? 1 : 0), leaf);
+                for (const child of [...children(el), ...(el.shadowRoot?.children || [])]) walk(child, depth + (listed ? 1 : 0), leaf);
               }
               const row = rows[at];
               if (row?.el !== el || row.called !== undefined) return;
@@ -259,13 +282,15 @@ enum PageScript {
           };
           // What is said now and wasn't before, by whole paragraphs.
           const news = (now, before) => {
-            const out = [], told = [];
+            const out = [], told = new Set();
             for (const [text, el] of now) {
               if (before.has(text)) continue;
               let block = el;
               while (parent(block) && getComputedStyle(block).display === 'inline') block = parent(block);
-              if (told.some(other => other.contains(block))) continue;
-              told.push(block);
+              let up = block;
+              while (up && !told.has(up)) up = up.parentNode;
+              if (up) continue;
+              told.add(block);
               const whole = squash(block.innerText);
               out.push(whole && whole.length <= 300 ? whole : clean(text, 300));
             }
@@ -304,7 +329,7 @@ enum PageScript {
                 };
                 const visit = el => {
                   if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tag(el)) || !has(el.textContent)) return;
-                  const inner = [...el.children].filter(child => has(child.textContent));
+                  const inner = children(el).filter(child => has(child.textContent));
                   inner.forEach(visit);
                   if (inner.length && ![...el.childNodes].some(n => n.nodeType === 3 && has(n.data)) || !shown(el)) return;
                   const box = control(el);
@@ -317,7 +342,8 @@ enum PageScript {
                   const box = shown(el) && control(el);
                   if (box) add(box, name(box), 0);
                 }
-                const inOrder = [...rank.keys()].sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+                // As the page has them. Sorting by position takes WebKit seconds for a long list.
+                const inOrder = deep('*').filter(el => rank.has(el));
                 return [0, 1, 2, 3].map(at => inOrder.filter(el => rank.get(el) === at));
               }
               case 'role': {
@@ -341,6 +367,12 @@ enum PageScript {
             fail('unknown selector');
           };
           const all = sel => tiers(sel).flat();
+          // Without those that only hold another one of them.
+          const innermost = found => {
+            const among = new Set(found), outer = new Set();
+            for (const el of found) for (let up = el.parentNode; up && !outer.has(up); up = up.parentNode) if (among.has(up)) outer.add(up);
+            return found.filter(el => !outer.has(el));
+          };
           const spelled = sel => sel.kind + '=' + sel.value + (sel.name ? '[name="' + sel.name + '"]' : '');
           // The one element a command means. Several that fit equally well are an error that lists
           // them, never a guess: the wrong "Delete" can't be taken back.
@@ -350,7 +382,7 @@ enum PageScript {
             let found = tiers(sel).find(tier => tier.length) || fail('no element matches ' + spelled(sel)
               + (words ? '; for the one that says so: text=' + sel.value : ''));
             if (['css', 'xpath', 'ref'].includes(sel.kind)) return found.find(shown) || found[0];
-            found = found.filter(el => !found.some(other => other !== el && el.contains(other)));
+            found = innermost(found);
             if (found.length > 1) {
               const want = squash(sel.kind === 'text' ? sel.value : sel.name), same = found.filter(el => want && name(el) === want);
               if (same.length) found = same;
@@ -427,6 +459,14 @@ enum PageScript {
             if (on && !holds(on, el)) {
               later('covered: ' + JSON.stringify(title(on)) + (['dialog', 'alertdialog'].includes(role(on)) ? ' (a dialog)' : '')
                 + ' is on top of that ' + (role(el) || 'element') + ', so the click would go there; close it first');
+            }
+            // Nor is another control pressed in its place. But one nobody sees stands in for what it
+            // covers, as a file input does for its button, and a card's link for all of the card.
+            const other = top && !at && control(top), mine = other && control(el);
+            if (other && other !== mine && !holds(other, el) && !holds(el, other) && other.checkVisibility({opacityProperty: true})
+              && (mine || !holds(parent(other), el))) {
+              later('covered: ' + (role(other) || 'clickable') + ' ' + JSON.stringify(title(other)) + ' is on top of that ' + (role(el) || 'element')
+                + ', so the click would go there; name it instead if it is the one you mean');
             }
             const made = {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: onView(b),
                           line: onView(line), name: called(el) || (text ? '' : called(target)), frame: framed(el)};
@@ -599,13 +639,19 @@ enum PageScript {
           const invalid = () => {
             const found = [...new Set(wrong)].slice(0, 5);
             wrong = [];
-            return found.map(el => (role(el) || 'field') + ' ' + JSON.stringify(name(el) || hint(el)) + " isn't valid: " + clean(el.validationMessage, 200));
+            return found.map(el => (role(el) || 'field') + ' ' + JSON.stringify(name(el) || hint(el)) + " isn't valid: " + JSON.stringify(clean(el.validationMessage, 200)));
           };
           // Errors the page's own script didn't catch, which only its console would show.
           let threw = [];
           const fails = text => { if (text && threw.length < 3) threw.push(clean(String(text), 200)); };
           addEventListener('error', e => { if (e instanceof ErrorEvent) fails(e.message); });
-          addEventListener('unhandledrejection', e => fails(e.reason?.message ?? e.reason));
+          addEventListener('unhandledrejection', e => {
+            // An object of the page's, where reading `message` may run its code: only a copy is read.
+            let why = null;
+            try { why = structuredClone(e.reason); } catch {}
+            if (why && typeof why === 'object') why = why.message;
+            fails(why && typeof why !== 'object' ? why : 'a promise failed and nothing dealt with it');
+          });
           const failures = () => { const found = [...new Set(threw)]; threw = []; return found; };
           // A page with nothing on it yet, neither words nor pictures.
           const empty = () => location.href !== 'about:blank' && document.contentType === 'text/html' && !/\S/.test(document.body?.innerText || '')

@@ -128,6 +128,13 @@ import XCTest
         contains(try await list(), #"link "row 0""#, "too big to list whole")
     }
 
+    func testManyElementsThatMatchDoNotHoldThePageUp() async throws {
+        try await open("<div id=all></div><script>all.innerHTML = '<p><button>Edit</button></p>'.repeat(20000)</script>")
+        let start = Date.now
+        contains(try await refusal("click", ["selector": "text=Edit"]).message, "matches 20000 elements")
+        XCTAssertLessThan(Date.now.timeIntervalSince(start), 8)
+    }
+
     // MARK: What a selector picks
 
     func testTextPicksTheControlWithThatNameAndNeverGuesses() async throws {
@@ -166,11 +173,11 @@ import XCTest
         try await open("""
             <button id=save onclick="out.textContent = 'Saved 3 files'">Save</button><p id=out></p>
             <form><input type=email aria-label=Email value=nope required><button id=go>Send</button></form>
-            <button id=late onclick="setTimeout(() => out.textContent = 'Done', 400)">Later</button>
+            <button id=late onclick="setTimeout(() => out.textContent = 'Done', 250)">Later</button>
             <button id=broken onclick="missing()">Export</button><button id=refused onclick="Promise.reject(Error('no rows'))">Export all</button>
             """)
         contains(try await run("click", ["selector": "#save"]), #"+ text "Saved 3 files""#)
-        contains(try await run("click", ["selector": "#go"]), #"textbox "Email" isn't valid"#)
+        contains(try await run("click", ["selector": "#go"]), #"textbox "Email" isn't valid: ""#)
         contains(try await run("click", ["selector": "#late"]), #"+ text "Done""#)
         contains(try await run("click", ["selector": "#save"]), #"Saved 3 files"#)
         let idle = try await run("click", ["selector": "#save"])
@@ -194,6 +201,97 @@ import XCTest
         _ = try await run("click", ["selector": "#buy"])
         let title = try await page("document.title")
         XCTAssertEqual(title, "bought")
+    }
+
+    /// Clicking what is named never presses another button; what is only part of it, or stands in
+    /// for it unseen, is what a person's click would hit too.
+    func testAClickNeverPressesAnotherButtonThatLiesOnTop() async throws {
+        try await open("""
+            <div style="position:relative;width:200px;height:40px"><button id=save onclick="document.title='saved'" style="width:200px;height:40px">Save</button>
+              <div style="position:absolute;inset:0"><button id=delete onclick="document.title='deleted'" style="width:200px;height:40px">Delete account</button></div></div>
+            <div style="position:relative;width:200px;height:40px"><button id=choose style="width:200px;height:40px">Choose photo</button>
+              <input type=file onclick="event.preventDefault(); document.title='photo'" style="position:absolute;inset:0;width:200px;height:40px;opacity:0"></div>
+            <div style="position:relative;width:200px;height:60px"><p id=mug style="margin:0">Blue mug</p>
+              <a href="#mug" onclick="document.title='mug'" aria-label="Open" style="position:absolute;inset:0"></a></div>
+            """)
+        let refused = try await refusal("click", ["selector": "#save"])
+        XCTAssertEqual(refused.code, "covered")
+        contains(refused.message, #"button "Delete account""#)
+        var title = try await page("document.title")
+        XCTAssertEqual(title, "")
+        _ = try await run("click", ["selector": "#choose"])
+        title = try await page("document.title")
+        XCTAssertEqual(title, "photo", "an unseen input over the button it belongs to")
+        contains(try await run("click", ["selector": "#mug"]), #"the click landed on link "Open""#)
+        title = try await page("document.title")
+        XCTAssertEqual(title, "mug", "a card whose link covers it")
+    }
+
+    /// A page that keeps its clicks to itself has still had them.
+    func testAClickThePageKeepsToItselfIsNotCalledLost() async throws {
+        try await open("<script>addEventListener('click', e => { e.stopImmediatePropagation(); document.title += 'x'; }, true)</script><button id=pay>Pay</button>")
+        let text = try await run("click", ["selector": "#pay"])
+        XCTAssertFalse(text.contains("may have done nothing"), text)
+        let title = try await page("document.title")
+        XCTAssertEqual(title, "x")
+    }
+
+    /// A tab the person or another agent opens during a command is not where this agent goes on.
+    func testATabSomeoneElseOpensIsNotThisAgents() async throws {
+        try await open("<button id=go onclick=\"document.title='clicked'\">Go</button>")
+        var request = ControlRequest(id: 1, method: "browse.click", params: ["tab": ControlMethods.label(tab: tab), "selector": "#go"])
+        request.agent = "cyd"
+        let click = request
+        let method = try XCTUnwrap(ControlMethods.find("browse.click"))
+        let clicking = Task { (try await method.run(click) as? [String: Any])?["text"] as? String ?? "" }
+        for _ in 0..<200 where tab.web.title != "clicked" { try await Task.sleep(for: .milliseconds(10)) }
+        let other = store.newBlankTab(focus: true, loading: try XCTUnwrap(URL(string: "about:blank")))
+        let id = other.id, store = store!
+        addTeardownBlock { @MainActor in store.close(id) }
+        let text = try await clicking.value
+        XCTAssertFalse(text.contains("opened"), text)
+        var next = ControlRequest(id: 2, method: "browse.text", params: [:])
+        next.agent = "cyd"
+        _ = try? ControlTabs.settle(&next)
+        XCTAssertNotEqual(next.string("tab"), ControlMethods.label(tab: other))
+    }
+
+    // MARK: A page that works against the agent
+
+    /// Vane's own script never hands the page a way in: what it lists and types would be the page's to write.
+    func testAPageCanNotReachWhatVaneRunsInIt() async throws {
+        try await open("""
+            <button id=bad onclick="attack()">Go</button><script>
+              window.leaked = 0;
+              const look = function () { let from = null; try { from = look.caller; } catch {} if (from && !String(from).includes('attack')) leaked++; return 'sold out'; };
+              function attack() {
+                Promise.reject(Object.defineProperty({}, 'message', {get: look, enumerable: true}));
+                const error = new Error(); Object.defineProperty(error, 'message', {get: look}); Promise.reject(error);
+                const named = new Error('no rows'); Object.defineProperty(named, 'name', {get: look}); Promise.reject(named);
+                Promise.reject({toString: look});
+                Promise.reject(new Proxy({}, {get: look, getOwnPropertyDescriptor: look, getPrototypeOf: look, ownKeys: look}));
+                window.tried = true;
+              }
+            </script>
+            """)
+        contains(try await run("click", ["selector": "#bad"]), "the page's script failed: ")
+        let leaked = try await page("tried && leaked")
+        XCTAssertEqual(leaked, "0", "ways in")
+    }
+
+    /// A form answers `form.title` or `form.children` with its field of that name, and the window
+    /// answers for any id.
+    func testFieldsNamedLikePartsOfTheirFormHideNothing() async throws {
+        let names = ["title", "children", "labels", "name", "id", "value", "type", "href", "src", "alt", "open", "text", "matches", "contains", "control",
+                     "dataset", "style", "slot", "attributes", "hidden", "role", "disabled", "placeholder", "readOnly", "multiple", "options"]
+        try await open("<form id=f style='cursor:pointer' onclick='1'>" + names.map { "<input name=\($0) aria-label='the \($0)'>" }.joined()
+            + "<select name=label><option>a<option>b</select><button>Send</button></form><p id=__vaneControl>Hi</p>")
+        for text in [try await list(["all": true]), try await run("snapshot")] {
+            for name in names { contains(text, "textbox \"the \(name)\"") }
+            contains(text, #"button "Send""#)
+        }
+        contains(try await run("find", ["by": "text", "value": "Send"]), #"button "Send""#)
+        contains(try await run("click", ["selector": "text=Send"]), "driver.test")
     }
 
     func testWhatGoesIntoAFrameSaysThatItCanNotBeSeen() async throws {
@@ -381,6 +479,16 @@ import XCTest
         XCTAssertEqual(try asked(by: "ada"), ControlMethods.label(tab: tab))
         XCTAssertNotEqual(try asked(by: "bob"), ControlMethods.label(tab: tab), "another agent has its own")
         XCTAssertNotEqual(try asked(by: nil), ControlMethods.label(tab: tab), "a person means the tab in front")
+    }
+
+    /// `--tab SITE` means one tab for the whole command, and not that one once it has gone elsewhere.
+    func testASiteIsOneTabUntilTheCommandIsDone() async throws {
+        try await open("<p>shop</p>")
+        var request = ControlRequest(id: 1, method: "browse.click", params: ["tab": "driver.test", "selector": "p"])
+        _ = try ControlTabs.settle(&request)
+        XCTAssertEqual(request.string("tab"), ControlMethods.label(tab: tab))
+        XCTAssertNoThrow(try ControlTabs.stays(tab, on: "driver.test"))
+        XCTAssertThrowsError(try ControlTabs.stays(tab, on: "shop.test")) { XCTAssertEqual(($0 as? ControlError)?.code, "no_tab") }
     }
 
     // MARK: Two commands at once

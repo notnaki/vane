@@ -81,10 +81,12 @@ package enum ControlReply {
         return encode(object)
     }
 
-    package static func line(id: Int, error: ControlError) -> Data {
+    package static func line(id: Int, error: ControlError, note: String? = nil) -> Data {
         var object: [String: Any] = ["code": error.code, "message": error.message]
         if let snapshot = error.snapshot { object["snapshot"] = snapshot }
-        return encode(["id": id, "error": object])
+        var reply: [String: Any] = ["id": id, "error": object]
+        if let note { reply["note"] = note }
+        return encode(reply)
     }
 
     private static func encode(_ object: [String: Any]) -> Data {

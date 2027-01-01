@@ -843,3 +843,11 @@ private struct PeekPage: View {
         else if !tab.tornDown { WebView(web: tab.web, blank: blank) }
     }
 }
+
+package extension Tab {
+    /// Whether a link or a script of `page`'s made this tab: beside it, in a pop-up or in a Peek.
+    func wasOpened(by page: Tab) -> Bool {
+        extensionParent === page
+            || Peek.live.map { live in live.source == page.id && live.store.tabs.contains { $0 === self } } == true
+    }
+}

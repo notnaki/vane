@@ -134,6 +134,9 @@ import vane
             return ControlReply.line(id: request.id, error: ControlError("unknown_method",
                 "no method \(request.method); `vane methods` lists them"))
         }
+        // As the client named it: what a tab picked by its site turned out to be goes in the reply,
+        // so a loose read never passes unnoticed.
+        let asked = request.string("tab").flatMap { ControlMethods.bySite($0) ? $0 : nil }
         let moved: String?
         do { moved = try ControlTabs.settle(&request) } catch {
             return ControlReply.line(id: request.id, error: error as? ControlError ?? .bad("no tab"))
@@ -157,22 +160,19 @@ import vane
             if listener != nil { showPill(touch, tab: tab) }
         }
         ControlUploads.sweep()
-        // A tab picked by site: the reply says which one, so a loose read never passes unnoticed.
-        let named = request.string("tab").flatMap { ControlMethods.bySite($0) ? tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) } : nil }
+        let named = asked == nil ? nil : tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) }
         do {
             let turn = ControlTurns.takes(method, touch) ? tab?.0.id : nil
             var taken: UUID?
             if let turn { taken = try await ControlTurns.take(turn) }
             defer { if let turn, let taken { ControlTurns.leave(turn, taken) } }
+            if taken != nil, let asked, asked != "active", let tab { try ControlTabs.stays(tab.0, on: asked) }
             let run = request
             let result = try await ControlStep.$request.withValue(stepID) { try await method.run(run) }
             return ControlReply.line(id: request.id, result: result, tab: named, note: moved)
-        } catch let error as ControlError {
-            return ControlReply.line(id: request.id, error: error)
-        } catch is CancellationError {
-            return ControlReply.line(id: request.id, error: stop)
         } catch {
-            return ControlReply.line(id: request.id, error: ControlError("failed", error.localizedDescription))
+            let error = error is CancellationError ? stop : error as? ControlError ?? ControlError("failed", error.localizedDescription)
+            return ControlReply.line(id: request.id, error: error, note: moved)
         }
     }
 

@@ -149,7 +149,8 @@ Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.cha
 `download.finished` and `page.load`. Each carries `seq`, `time`, and the tab's `tab`, `url`,
 `title` and `window` (`space.changed`: `window` and `space`; `download.finished`: `name`).
 `events` and `on` can end by themselves, after `--count N` events or `--timeout SECONDS`.
-Without that, they and `hooks run` keep running and wait out a relaunch of Vane, until you press Stop, which ends them with exit code 2; when they can't
+Without that they keep running and wait out a relaunch of Vane, until you press Stop, which ends them with exit code 2.
+`hooks run` is yours, not an agent's: it waits through a Stop too, and goes on once agent control is back on. When they can't
 vouch for what happened meanwhile they say `some events were missed` on stderr. A program runs
 with `VANE_EVENT` set, one event at a time. Vane's sandbox can't start your programs, so hooks
 live in `~/.config/vane/hooks.json` and the client runs them: start `vane hooks run` yourself,
@@ -213,13 +214,14 @@ What a person would notice on the page is said too, one line each:
 
 | The page … | What the action adds |
 | --- | --- |
-| turned a field down | `textbox "Email" isn't valid: Enter an email address` |
+| turned a field down | `textbox "Email" isn't valid: "Enter an email address"` |
 | is still waiting for its server | `the page is still working on it; …`, so a second click isn't needed |
 | had a mistake in its own script | `the page's script failed: "TypeError: …"` |
 | came back as an error | `the server answered with HTTP 404` |
 | never came | `load_failed: …`, with exit code 1 |
 | is a site's check for robots | `this looks like the site's check for robots, not its page; …` |
-| has something lying over the button | `covered: "We use cookies" is on top of that button, …`, and no click is sent |
+| has a dialog, a bar or another control lying over the button | `covered: "We use cookies" is on top of that button, …`, and no click is sent |
+| has something else lying there | `the click landed on …, which lies over that element` |
 | is too big to compare | `this page is too big to compare whole; …` |
 
 A question ends the wait as well, with its words: `a page dialog is showing: shop.example says:
@@ -237,9 +239,9 @@ While a page dialog is up, every other page command in that tab is refused with 
 in the window waits its turn instead of being answered for you, and the action names the tab
 that has the other one.
 
-Further lines report a tab or pop-up window that
-opened meanwhile (`opened t5; commands go there now`, if it came to the
-front), a pop-up Vane blocked, a download the
+Further lines report a tab or pop-up window that the page
+opened (`opened t5; commands go there now`, if it came to the
+front; never one that you or another agent opened meanwhile), a pop-up Vane blocked, a download the
 tab started (`download started: NAME`, or `downloaded NAME`; one with no page behind it
 only as `download started: NAME`, since the action may not have caused it) and a file
 chooser it opened (below). Stop cancels the wait. `--json` carries the same text plus
@@ -404,7 +406,7 @@ Ids count up as Vane first lists a tab, so take them from a command's output, ne
 only a tab whose host is that site or a subdomain of it, ignoring `www.` (`--tab
 github.com` matches `github.com` and `gist.github.com`, never `github.com.evil.example`),
 and refuses with `ambiguous_tab`, listing them, when more than one tab matches: pass the
-id then. A command that only reads also takes text anywhere in a tab's host, then its
+id then. It is that one tab until the command is done; if it leaves the site while another command has its turn there, nothing is done. A command that only reads also takes text anywhere in a tab's host, then its
 title, ignoring case (`--tab github`); among several the active one wins, then the one used
 most recently, and the tab it read is named on stderr (`(--tab github is t3 github.com)`,
 or `tab` in `--json`). When none matches, the error lists a few tabs. `close` and `move`

@@ -171,8 +171,8 @@ import VaneControl
         try require(fallback.out.hasPrefix("# Control Fixture") && fallback.out.contains("Control fixture"),
                     "vane browse read falls back to the page's text (\(fallback.out.prefix(80)))")
         _ = try await vane("close", reading)
-        let world = try await vane("browse", "eval", "typeof window.__vaneControl")
-        let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window.__vaneControl")
+        let world = try await vane("browse", "eval", "typeof window[Symbol.for('vane-control')]")
+        let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window[Symbol.for('vane-control')]")
         try require(world.out == "object" && pageWorld.out == "undefined",
                     "page work runs in a private world the page can't see")
 

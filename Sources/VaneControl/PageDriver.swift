@@ -172,14 +172,14 @@ import VaneTools
                 try click(web, at: spot.point, count: r.bool("double") ? 2 : 1, right: right)
             }
             if let over = spot.over { note(web, "the click landed on \(over), which lies over that element") }
-            else if !seen { note(web, "the page saw no click there, so it may have done nothing") }
+            else if !seen { note(web, "Vane didn't see the click arrive; the page may have taken it all the same, so look before clicking again") }
             return nil
         },
         Method(name: "browse.hover", summary: "selector", .acts) { r in
             let (web, tab) = try page(r)
             let spot = try await center(resolve(r.require("selector"), tab), web, "Hovering over", presses: false)
             let (_, seen) = try await delivered("mousemove", web, in: spot.doc, unseen: spot.frame) { try hover(web, at: spot.point) }
-            if !seen { note(web, "the page saw no pointer there") }
+            if !seen { note(web, "Vane didn't see the pointer arrive there") }
             return nil
         },
         Method(name: "browse.focus", summary: "selector", .acts) { r in
@@ -494,7 +494,7 @@ import VaneTools
     /// over in a moment (`later: `) gets a second and a half.
     static func js(_ web: WKWebView, _ body: String, _ arguments: [String: Any] = [:],
                    timeout: Double = 20, appear: Double = 5) async throws -> Any? {
-        let source = PageScript.library + "\nreturn __out(await (async () => {\n" + body + "\n})());"
+        let source = PageScript.library + "\nreturn __out(await (async () => {\n'use strict';\n" + body + "\n})());"
         let start = Date.now
         while true {
             do {
@@ -698,7 +698,7 @@ import VaneTools
         let numbers = Dictionary(zip(keyed, table.assign(document: document, keys: keyed)), uniquingKeysWith: { a, _ in a })
         refs[tab.id] = table
         return (document, nodes.map { node in
-            var line = "- " + (node["role"] as? String ?? "text")
+            var line = "- " + (node["role"] as? String ?? "text").filter(\.isLetter)
             if let name = node["name"] as? String, !name.isEmpty { line += " " + quoted(name) }
             if let level = node["level"] as? Int, level > 0 { line += " [level=\(level)]" }
             if let checked = node["checked"] as? Bool { line += checked ? " [checked]" : " [unchecked]" }
@@ -829,8 +829,9 @@ import VaneTools
         }
         if working { said.append("the page is still working on it; `vane browse wait --idle` waits") }
         if tab.tornDown { text = "the tab closed" }
-        // A tab with no page yet was only restored, as when the user switches Space meanwhile.
-        let opened = ControlMethods.everyTab().filter { !tabs.contains($0.tab.id) && $0.tab.existingWeb != nil }.map { found in
+        // Not one the person or another agent opened meanwhile. A tab with no page yet was only
+        // restored, as when the user switches Space.
+        let opened = ControlMethods.everyTab().filter { !tabs.contains($0.tab.id) && $0.tab.existingWeb != nil && $0.tab.wasOpened(by: tab) }.map { found in
             // What came up in front is where a person would go on, and so does the agent.
             let front = ControlMethods.popup(found.tab) != nil || found.store.active === found.tab
             if front { ControlTabs.hold(found.tab, for: r.agent) }
@@ -994,7 +995,7 @@ import VaneTools
 
     /// Fire and forget, so it still runs after Stop has cancelled the request.
     private static func unwatch(_ web: WKWebView) {
-        web.evaluateJavaScript("window.__vaneControl?.unwatch()", in: nil, in: world) { _ in }
+        web.evaluateJavaScript("window[Symbol.for('vane-control')]?.unwatch()", in: nil, in: world) { _ in }
     }
 
     private static func settling(_ web: WKWebView, _ tab: Tab, navigates: Bool, since was: Busy) async throws -> (asked: String?, working: Bool) {
@@ -1501,7 +1502,7 @@ import VaneTools
         defer { if tabs { preferences.tabFocusesLinks = was } }
         let framed = (try? await js(web, "return V.active()?.localName === 'iframe'", timeout: 0.5)) as? Bool == true
         let (doc, seen) = try await delivered("keyup", web, in: watched, unseen: framed) { try send(key, web) }
-        if !seen { note(web, "the page saw no key press") }
+        if !seen { note(web, "Vane didn't see the key press arrive") }
         // AppKit turns these into commands in its menus, which a synthesized key never reaches.
         guard let command = key.command, (try? await js(web, "return V.doc === doc ? V.keyTaken() : null", ["doc": doc], timeout: 0.5)) as? Bool == false else { return }
         let selector = NSSelectorFromString(command)

@@ -387,10 +387,13 @@ import VaneLiveFolders
             return (found.tab, found.store)
         }
         let found = tabs[try ControlTabMatch.pick(name, from: tabs.map {
-            ControlTabMatch.Candidate(label: label(tab: $0.tab), host: $0.tab.currentURL?.host() ?? "", title: $0.tab.title,
-                                      active: $0.store.current == $0.tab.id && $0.store.window != nil, lastActive: $0.tab.lastActive)
+            candidate($0.tab, active: $0.store.current == $0.tab.id && $0.store.window != nil)
         }, exact: acts)]
         return (found.tab, found.store)
+    }
+
+    static func candidate(_ tab: Tab, active: Bool = false) -> ControlTabMatch.Candidate {
+        ControlTabMatch.Candidate(label: label(tab: tab), host: tab.currentURL?.host() ?? "", title: tab.title, active: active, lastActive: tab.lastActive)
     }
 
     /// `tab` also finds tabs in Spaces behind the window, which closing and moving don't reach.

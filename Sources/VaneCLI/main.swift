@@ -83,6 +83,7 @@ var lastErrorCode: String?
     let call = try CLI.call(for: arguments, stdin: readStdin)
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
     var reply = try CLI.send(call, directories: directories)
+    if !json, let note = reply["note"] as? String { FileHandle.standardError.write(Data(CLI.sanitize("(\(note))\n", max: 400).utf8)) }
     if var error = reply["error"] as? [String: Any] {
         lastErrorCode = error["code"] as? String
         if json {
@@ -94,7 +95,6 @@ var lastErrorCode: String?
             + ((error["snapshot"] as? String).map { "\nthe page now:\n" + $0 } ?? ""))
     }
     let plain = try CLI.render(reply["result"], as: call.output)
-    if !json, let note = reply["note"] as? String { FileHandle.standardError.write(Data(CLI.sanitize("(\(note))\n", max: 400).utf8)) }
     // The tab a `--tab SITE` picked, beside the output rather than in it, so `=> name` keeps only the result.
     if !json, let tab = reply["tab"] as? String {
         FileHandle.standardError.write(Data(CLI.sanitize("(\(arguments.value("--tab").map { "--tab \($0)" } ?? "that") is \(tab))\n", max: 200).utf8))

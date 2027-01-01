@@ -22,7 +22,12 @@ import vane
         guard request.method.hasPrefix("browse.") else { return nil }
         let front = request.string("tab") == "active"
         if front { request.params["tab"] = nil }
-        guard request.string("tab") == nil else { return nil }
+        if let named = request.string("tab") {
+            guard ControlMethods.bySite(named) else { return nil }
+            let acts = ControlMethods.find(request.method)?.touch(request) != .reads
+            request.params["tab"] = ControlMethods.label(tab: try ControlMethods.tab(named, bySite: true, acts: acts).0)
+            return nil
+        }
         // One that can't be named (a locked folder's) is refused further on.
         func name(_ id: UUID?) -> Bool {
             guard let id, let found = ControlMethods.everyTab().first(where: { $0.tab.id == id }) else { return false }
@@ -41,6 +46,13 @@ import vane
         }
         if let tab = ControlMethods.front()?.active, name(tab.id) { hold(tab, for: agent) }
         return nil
+    }
+
+    /// A tab picked by its site may have gone elsewhere while the command waited for its turn.
+    static func stays(_ tab: Tab, on site: String) throws {
+        guard (try? ControlTabMatch.pick(site, from: [ControlMethods.candidate(tab)], exact: true)) == nil else { return }
+        let id = ControlMethods.label(tab: tab)
+        throw ControlError("no_tab", "\(id) left \(site) before this command had its turn, so nothing was done; it is on \(tab.currentURL?.host() ?? "no site") now")
     }
 }
 
