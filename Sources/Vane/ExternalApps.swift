@@ -256,6 +256,9 @@ import WebKit
         offersForTesting.append((url.absoluteString, userInitiated))
         #endif
         guard let web = tab.existingWeb, frame.webView === web, !tab.suspended else { return }
+        if AgentControlActivity.shared.drives(tab.id) {
+            AgentControlActivity.shared.note(tab.id, "that is a \(url.scheme ?? "") link, for another app; if Vane asks whether to open it, only the person can answer")
+        }
         // A website's sized popup belongs to no store; its card is a sheet on its own window.
         let holders = TabStore.all.filter { $0.active === tab && $0.profileVisible }
         let store = holders.first { $0.ownsPage(tab) } ?? holders.first   // the window with the live page

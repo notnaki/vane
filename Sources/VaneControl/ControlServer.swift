@@ -12,6 +12,10 @@ import vane
 @MainActor package enum ControlServer {
     /// Where the socket lives: in the data directory, beside everything else of that instance.
     nonisolated package static let socketName = "VaneControl.sock"
+    /// An empty file beside the socket's place after Stop, until control is allowed again: what
+    /// tells the client that a person ended this, not that no Vane is there (`CLI.stoppedName`).
+    nonisolated package static let stoppedName = "VaneControl.stopped"
+    private static var stoppedURL: URL { Store.directory.appendingPathComponent(stoppedName) }
     private static var listener: ControlListener?
     /// Only a copy with its own data directory: Stop there holds until the next launch.
     private static var stopped = false
@@ -95,6 +99,7 @@ import vane
             return
         }
         guard listener == nil else { return }
+        try? FileManager.default.removeItem(at: stoppedURL)
         do {
             listener = try ControlListener(path: socketURL.path) { line, files in await handle(line, files: files) }
         } catch {
@@ -106,6 +111,8 @@ import vane
     /// and no new one is taken. In the real data directory it turns the switch off, so
     /// Settings shows what is true; an isolated copy stays stopped until it is relaunched.
     package static func stop() {
+        // Before the connections close: a client whose answer never comes looks for it.
+        FileManager.default.createFile(atPath: stoppedURL.path, contents: nil)
         if isolated { stopped = true } else { SecurityOptIn.set(ControlHooks.allowKey, on: false) }
         apply()
         AgentControlActivity.shared.end(stopped: ControlMethods.front())
@@ -118,13 +125,21 @@ import vane
             return ControlReply.line(id: 0, error: error as? ControlError ?? .bad("unreadable request"))
         }
         request.descriptors = files
+        let stop = ControlError("stopped", "the person using Vane pressed Stop, which ended agent control")
         // A line read just before Stop is not run after it.
         guard listener != nil, !Task.isCancelled else {
-            return ControlReply.line(id: request.id, error: .refused("agent control was stopped"))
+            return ControlReply.line(id: request.id, error: stop)
         }
         guard let method = ControlMethods.find(request.method) else {
             return ControlReply.line(id: request.id, error: ControlError("unknown_method",
                 "no method \(request.method); `vane methods` lists them"))
+        }
+        // As the client named it: what a tab picked by its site turned out to be goes in the reply,
+        // so a loose read never passes unnoticed.
+        let asked = request.string("tab").flatMap { ControlMethods.bySite($0) ? $0 : nil }
+        let moved: String?
+        do { moved = try ControlTabs.settle(&request) } catch {
+            return ControlReply.line(id: request.id, error: error as? ControlError ?? .bad("no tab"))
         }
         let touch = method.touch(request)
         let tab = tab(of: request, acts: touch != .reads)
@@ -145,17 +160,19 @@ import vane
             if listener != nil { showPill(touch, tab: tab) }
         }
         ControlUploads.sweep()
-        // A tab picked by site: the reply says which one, so a loose read never passes unnoticed.
-        let named = request.string("tab").flatMap { ControlMethods.bySite($0) ? tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) } : nil }
+        let named = asked == nil ? nil : tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) }
         do {
-            let result = try await ControlStep.$request.withValue(stepID) { try await method.run(request) }
-            return ControlReply.line(id: request.id, result: result, tab: named)
-        } catch let error as ControlError {
-            return ControlReply.line(id: request.id, error: error)
-        } catch is CancellationError {
-            return ControlReply.line(id: request.id, error: .refused("agent control was stopped"))
+            let turn = ControlTurns.takes(method, touch) ? tab?.0.id : nil
+            var taken: UUID?
+            if let turn { taken = try await ControlTurns.take(turn) }
+            defer { if let turn, let taken { ControlTurns.leave(turn, taken) } }
+            if taken != nil, let asked, asked != "active", let tab { try ControlTabs.stays(tab.0, on: asked) }
+            let run = request
+            let result = try await ControlStep.$request.withValue(stepID) { try await method.run(run) }
+            return ControlReply.line(id: request.id, result: result, tab: named, note: moved)
         } catch {
-            return ControlReply.line(id: request.id, error: ControlError("failed", error.localizedDescription))
+            let error = error is CancellationError ? stop : error as? ControlError ?? ControlError("failed", error.localizedDescription)
+            return ControlReply.line(id: request.id, error: error, note: moved)
         }
     }
 

@@ -10,7 +10,7 @@ import vane
     /// Whether a key can be named: one that types nothing, or a shortcut. Anything else, a
     /// mistaken `press hunter2` included, may belong in a password field.
     private static func isNamed(_ key: String) -> Bool {
-        key.wholeMatch(of: /(?i)((shift|control|ctrl|alt|option|meta|cmd|command)\+)*(enter|tab|escape|backspace|delete|home|end|page(up|down)|arrow(up|down|left|right)|f[0-9]{1,2})/) != nil
+        key.wholeMatch(of: /(?i)((shift|control|ctrl|alt|option|meta|cmd|command)\+)*(enter|return|tab|esc|escape|backspace|del|delete|home|end|page(up|down)|(arrow)?(up|down|left|right)|f[0-9]{1,2})/) != nil
             || key.wholeMatch(of: /(?i)((shift|alt|option)\+)*(control|ctrl|meta|cmd|command)\+((shift|alt|option)\+)*./) != nil
     }
 
@@ -25,7 +25,8 @@ import vane
         case "browse.find":
             return r.string("value").map { "Looking for " + quoted($0) }
         case "browse.scroll":
-            let dy = r.number("dy", in: -1e6...1e6) ?? 0
+            let ways: [String: Double] = ["down": 1, "bottom": 1, "up": -1, "top": -1]
+            let dy = r.number("dy", in: -1e6...1e6) ?? r.string("to").flatMap { ways[$0] } ?? 0
             return dy > 0 ? "Scrolling down" : dy < 0 ? "Scrolling up" : "Scrolling"
         case "browse.press":
             let key = r.string("key") ?? ""
@@ -37,7 +38,7 @@ import vane
         }
     }
 
-    static let onElement: Set = ["browse.click", "browse.hover", "browse.fill", "browse.type", "browse.select", "browse.check"]
+    static let onElement: Set = ["browse.click", "browse.hover", "browse.fill", "browse.type", "browse.select", "browse.check", "browse.focus", "browse.drag"]
 
     private static let fixed = [
         "browse.back": "Going back", "browse.forward": "Going forward", "browse.reload": "Reloading the page",
@@ -54,6 +55,7 @@ import vane
         "tabs.list": "Looking at your tabs", "windows.list": "Looking at your windows", "spaces.list": "Looking at your Spaces",
         "tabs.close": "Closing a tab", "tabs.move": "Moving a tab", "activate": "Switching tabs",
         "folders.new": "Making a folder", "folders.newLive": "Making a live folder", "spaces.new": "Making a Space",
+        "folders.rename": "Renaming a folder", "spaces.rename": "Renaming a Space",
         "settings.set": "Changing a setting",
     ]
 

@@ -171,10 +171,10 @@ import VaneControl
         try require(fallback.out.hasPrefix("# Control Fixture") && fallback.out.contains("Control fixture"),
                     "vane browse read falls back to the page's text (\(fallback.out.prefix(80)))")
         _ = try await vane("close", reading)
-        let world = try await vane("browse", "eval", "typeof window.__vaneControl")
-        let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window.__vaneControl")
-        try require(world.out == "object" && pageWorld.out == "undefined",
-                    "page work runs in a private world the page can't see")
+        let world = try await vane("browse", "eval", "window.mine = 1; typeof window[Symbol.for('vane-control')] + ' ' + mine")
+        let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window[Symbol.for('vane-control')] + ' ' + typeof mine")
+        try require(world.out == "undefined 1" && pageWorld.out == "undefined undefined",
+                    "Vane's scripts, an agent's and the page's each run in a world of their own (\(world.out); \(pageWorld.out))")
 
         let shot = directory + "/shot.png"
         let screenshot = try await vane("browse", "screenshot", "-o", shot)
@@ -248,7 +248,7 @@ import VaneControl
                     "vane browse dialog accepts a confirm()")
         let chained = try await vane("batch", "browse get attr \"text=Next page\" href => link", "browse fill #q \"$link\"")
         let linked = try await vane("browse", "eval", "document.querySelector('#q').value").out
-        try require(chained.code == 0 && linked == "/next", "batch passes a step's result on with => name and $name (\(linked))")
+        try require(chained.code == 0 && linked == base + "/next", "batch passes a step's result on with => name and $name (\(linked))")
         let byHost = try await vane("browse", "title", "--tab", "127.0.0.1")
         let noHost = try await vane("browse", "title", "--tab", "no-such-site.example")
         try require(byHost.out == "Control Fixture" && byHost.err.contains("(--tab 127.0.0.1 is t") && noHost.code == 1

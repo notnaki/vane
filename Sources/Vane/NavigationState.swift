@@ -23,6 +23,10 @@ import WebKit
     var policyGeneration: UUID { generation }
     private var prompt: NSAlert?
     private weak var promptWindow: NSWindow?
+    /// "Send this form again?", while it is up.
+    var resubmission: (NSAlert, NSWindow)? { prompt.flatMap { alert in promptWindow.map { (alert, $0) } } }
+    private var pendingStatus: Int?
+    private(set) var status: Int?
 
     func isRetired(_ navigation: WKNavigation) -> Bool { retired.contains(navigation) }
 
@@ -63,6 +67,7 @@ import WebKit
     func receiveDocumentResponse(_ response: URLResponse, navigation: WKNavigation?) {
         guard let navigation, accepts(navigation) else { return }
         pendingPDFTitle = nil
+        pendingStatus = (response as? HTTPURLResponse)?.statusCode
         guard let url = response.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               response.mimeType?.lowercased() == "application/pdf",
               let filename = response.suggestedFilename,
@@ -74,6 +79,8 @@ import WebKit
         guard let navigation, accepts(navigation) else { return }
         let response = pendingPDFTitle
         pendingPDFTitle = nil
+        status = pendingStatus
+        pendingStatus = nil
         // A new document replaces the old response even when its URL is unchanged.
         committedPDFTitle = nil
         guard let response, let url, response.navigation === navigation,

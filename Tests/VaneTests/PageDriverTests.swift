@@ -105,7 +105,7 @@ import XCTest
         let off = try await PageDriver.js(web, "return document.querySelector('#styled').checked") as? Bool
         XCTAssertEqual(off, false)
         do { try await PageDriver.check(css("#off"), true, web); XCTFail("a disabled box can't be ticked") }
-        catch let error as ControlError { XCTAssertEqual(error.message, "that is still unchecked after the click") }
+        catch let error as ControlError { XCTAssertEqual(error.message, "that checkbox is disabled") }
     }
 
     func testCheckClicksAnOrdinaryBoxAndItsLabelNatively() async throws {
@@ -174,7 +174,7 @@ import XCTest
         let request = try ControlRequest.parse(Data(#"{"method":"browse.scroll","params":{"tab":"\#(ControlMethods.label(tab: tab))"}}"#.utf8))
         let opening = Task {
             try await Task.sleep(for: .milliseconds(120))
-            return store.newBlankTab(focus: false, loading: blank)
+            return store.newBlankTab(focus: false, loading: blank, parent: tab)   // as a link of the page's does
         }
         let first = try await scroll.run(request) as? [String: Any]
         let opened = try await opening.value

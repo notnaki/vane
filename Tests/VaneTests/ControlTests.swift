@@ -41,6 +41,8 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual((object["error"] as? [String: Any])?["code"] as? String, "refused")
         let result = try XCTUnwrap(JSONSerialization.jsonObject(with: ControlReply.line(id: 1, result: nil)) as? [String: Any])
         XCTAssertTrue(result["result"] is NSNull)
+        let moved = try XCTUnwrap(JSONSerialization.jsonObject(with: ControlReply.line(id: 1, error: .bad("no"), note: "t5 closed; this is t3")) as? [String: Any])
+        XCTAssertEqual(moved["note"] as? String, "t5 closed; this is t3", "a command that fails says it too: the tab is another one from now on")
     }
 
     func testSelectorGrammar() throws {
@@ -88,7 +90,7 @@ final class ControlTests: XCTestCase {
             "changes:",
             #"~ textbox "Email" value="a@b.c" [ref=e1]"#,
             #"+ - button "Save" [ref=e4]"#,
-            #"- link "Old" [ref=e2]"#,
+            #"- link "Old" [ref=e2] (gone)"#,
         ].joined(separator: "\n"))
         XCTAssertEqual(ControlChanges.text(ControlChanges.diff(before: before, after: before)), "ok (no changes)")
         XCTAssertEqual(ControlChanges.diff(before: [], after: before).map(\.kind), [.added, .added, .added])

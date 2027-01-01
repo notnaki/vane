@@ -4282,8 +4282,9 @@ package struct TitleReveal: Equatable, Sendable {
             ? remembered : nil
         switch answer {
         case true?: return true
-        case false?: return false
+        case false?: noteBlockedPopup(url); return false
         case nil:
+            noteBlockedPopup(url)
             let now = ContinuousClock.now
             if popupNoticeAt.map({ now - $0 >= .seconds(Prefs.toastSeconds) }) ?? true {
                 popupNoticeAt = now
@@ -4291,6 +4292,12 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return false
         }
+    }
+
+    /// An agent working here sees no toast: its next answer says it instead.
+    private func noteBlockedPopup(_ url: URL?) {
+        guard AgentControlActivity.shared.drives(id) else { return }
+        AgentControlActivity.shared.note(id, "a pop-up was blocked" + (url.map { ": \($0.absoluteString)" } ?? ""))
     }
 
     /// `window.close()`, which a page may only call on a window a script opened — so this
@@ -5507,12 +5514,12 @@ package struct Stash {
         // the bottom of a list of thirty tabs — and it is what the user just asked for, so
         // it takes focus where a ⌘-click does not. Out of a Little Arc there is no list to
         // be beside, and a page that escaped into the sidebar is not what was clicked.
-        t.onOpenBeside = { [weak self, isPrivate, profileID] u, focus in
+        t.onOpenBeside = { [weak self, weak t, isPrivate, profileID] u, focus in
             guard let self, TabStore.all.contains(where: { $0 === self }) else {
                 Self.openOutside(u, profileID: profileID, isPrivate: isPrivate, focus: focus)
                 return
             }
-            if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID) } else { openBeside(u, focus: focus) }
+            if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID).active?.extensionParent = t } else { openBeside(u, focus: focus, for: t) }
         }
         t.onOpenLinkInBackground = { [weak self, isPrivate, profileID] url in
             guard let self, TabStore.all.contains(where: { $0 === self }) else {

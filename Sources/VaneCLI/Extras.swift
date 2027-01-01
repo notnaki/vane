@@ -12,17 +12,30 @@ enum Extras {
 
     /// Long-polls `events.wait` and hands `each` every event, for ever. Vane quitting is
     /// waited out (the numbering starts again with it); only the first connection must work,
-    /// unless `waits`: a LaunchAgent starts before anyone has opened Vane.
-    static func stream(_ names: [String], directories: [String], waits: Bool = false, each: ([String: Any]) throws -> Void) throws -> Never {
+    /// unless `waits`: a LaunchAgent starts before anyone has opened Vane. `until`'s `--count`
+    /// and `--timeout` end it. Stop ends it too, but not the person's own hooks, which only wait.
+    static func stream(_ names: [String], directories: [String], waits: Bool = false, until: CLI.Arguments? = nil,
+                       each: ([String: Any]) throws -> Void) throws {
         if let unknown = names.first(where: { !events.contains($0) }) {
             throw CLI.Failure.refused("no event \(unknown); events: \(events.joined(separator: ", "))")
         }
-        var after: Int?, launch: String?, run: Int?, connected = false, away = false
+        var after: Int?, launch: String?, run: Int?, connected = false, away = false, seen = 0
+        let count = until?.value("--count").flatMap(Int.init), seconds = until?.value("--timeout").flatMap(Double.init)
+        let end = seconds.map { Date(timeIntervalSinceNow: $0) }
         while true {
-            var params: [String: Any] = ["names": names, "timeout": 50]
+            let left = end?.timeIntervalSinceNow ?? 50
+            guard left > 0 else {
+                if let count { throw CLI.Failure.refused("timeout: \(seen) of \(count) events came in \(until?.value("--timeout") ?? "") seconds") }
+                return
+            }
+            var params: [String: Any] = ["names": names, "timeout": min(left, 50)]
             if let after, let launch { params["after"] = after; params["launch"] = launch; params["run"] = run ?? 0 }
             let reply: [String: Any]
-            do { reply = try CLI.send(CLI.Call(method: "events.wait", params: params), directories: directories) } catch CLI.Failure.unreachable(let m) {
+            do { reply = try CLI.send(CLI.Call(method: "events.wait", params: params), directories: directories) } catch CLI.Failure.stopped(let m) {
+                guard waits else { throw CLI.Failure.stopped(m) }
+                Thread.sleep(forTimeInterval: 2)
+                continue
+            } catch CLI.Failure.unreachable(let m) {
                 guard connected || waits else { throw CLI.Failure.unreachable(m) }
                 if !away { FileHandle.standardError.write(Data("vane: \(connected ? "Vane went away" : m); waiting for it\n".utf8)) }
                 away = true
@@ -45,7 +58,11 @@ enum Extras {
             }
             launch = result["launch"] as? String
             run = result["run"] as? Int
-            for event in result["events"] as? [[String: Any]] ?? [] { try each(event) }
+            for event in result["events"] as? [[String: Any]] ?? [] {
+                try each(event)
+                seen += 1
+                if seen == count { return }
+            }
             after = ((result["next"] as? Int) ?? 1) - 1
         }
     }
@@ -118,7 +135,10 @@ enum Extras {
         }
         // What a call couldn't reach Vane with: the script ends with exit code 2, as a command would.
         var away: String?
+        // Stop, which a script's own `catch` can't get past: the next call ends the process.
+        var stopped: String?
         let run: @convention(block) (JSValue, JSValue) -> Any? = { words, flags in
+            if let stopped { VaneCLI.fail(stopped, 2) }
             let args = (words.toArray() ?? []).map { "\($0)" }, options = (flags.toArray() ?? []).map { "\($0)" }
             do {
                 var step = try CLI.parse(args + options, text: Set(args.indices))
@@ -137,25 +157,31 @@ enum Extras {
                 case .image, .pdf, .movie: return try CLI.render(reply["result"], as: call.output)
                 default: return reply["result"]
                 }
-            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) } catch {
+            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) }
+              catch CLI.Failure.stopped(let m) { stopped = m; throwInJS(m) } catch {
                 throwInJS(error.localizedDescription)
             }
             return nil
         }
         let call: @convention(block) (String, JSValue) -> Any? = { method, params in
             do {
+                if let stopped { VaneCLI.fail(stopped, 2) }
                 let reply = try CLI.send(CLI.Call(method: method, params: params.toDictionary() as? [String: Any] ?? [:]), directories: directories)
                 if let error = reply["error"] as? [String: Any] {
                     throwInJS("\(error["code"] ?? "error"): \(error["message"] ?? "")")
                     return nil
                 }
                 return reply["result"]
-            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) } catch {
+            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) }
+              catch CLI.Failure.stopped(let m) { stopped = m; throwInJS(m) } catch {
                 throwInJS(error.localizedDescription)
             }
             return nil
         }
-        let sleep: @convention(block) (Double) -> Void = { Thread.sleep(forTimeInterval: Swift.max(0, $0) / 1000) }
+        let sleep: @convention(block) (Double) -> Void = {
+            if let stopped { VaneCLI.fail(stopped, 2) }
+            Thread.sleep(forTimeInterval: Swift.max(0, $0) / 1000)
+        }
         let print: @convention(block) (String) -> Void = { say($0) }
         var outcome: Result<Any?, CLI.Failure>?
         let done: @convention(block) (JSValue) -> Void = { value in
@@ -169,9 +195,10 @@ enum Extras {
             context.setObject(block, forKeyedSubscript: name as NSString)
         }
         context.evaluateScript(prelude)
-        // The file's line for an error the script threw itself, not for one from a vane call.
-        context.evaluateScript("(async () => {\n" + source + "\n})().then(__done, e => __fail(String(e) + (e && e.line && e.sourceURL === 'script' ? ' (line ' + (e.line - 1) + ')' : '')))",
+        // `at`: the script's line for an error from a vane call; its own errors carry theirs.
+        context.evaluateScript("(async () => {\n" + source + "\n})().then(__done, e => __fail(String(e) + (e && (e.at || e.line && e.sourceURL === 'script') ? ' (line ' + ((e.at || e.line) - 1) + ')' : '')))",
                                withSourceURL: URL(string: "script"))
+        if let stopped { throw CLI.Failure.stopped(stopped) }
         if let exception = context.exception, outcome == nil { throw CLI.Failure.refused(exception.toString()) }
         guard let outcome else { throw CLI.Failure.refused("the script ended waiting for something that never came (vane calls need no await)") }
         return try outcome.get()
@@ -179,31 +206,42 @@ enum Extras {
 
     static let browseCommands = ["back", "forward", "reload", "url", "title", "wait", "snapshot", "text", "read", "get", "find",
                                  "screenshot", "pdf", "click", "hover", "fill", "type", "press", "select", "check", "uncheck",
-                                 "scroll", "upload", "dialog", "eval", "cookies", "storage", "network", "record"]
+                                 "scroll", "focus", "drag", "upload", "dialog", "eval", "cookies", "storage", "network", "record"]
     static let appCommands = ["open", "tabs", "windows", "spaces", "close", "activate", "move", "folder", "space",
                               "settings", "commands", "run", "state"]
 
     private static let prelude = """
+        // An error from a vane call, with the line of the script that made it.
+        const __named = (error) => { const at = /script:(\\d+)/.exec(new Error().stack); if (at) error.at = +at[1]; return error; };
+        const __try = (f) => { try { return f(); } catch (e) { throw __named(new Error(e && e.message || String(e))); } };
+        const fetch = () => { throw __named(new Error("a script has no fetch; the page does: vane.eval('return (await fetch(…)).status')")); };
+        const setTimeout = () => { throw __named(new Error('a script has no timers; vane.sleep(ms) waits')); };
+        const setInterval = setTimeout;
         const vane = {
           // vane.run('browse', 'click', '@e3', {tab: 'github.com'}): any command; a last object gives options.
           run(...words) {
             const last = words[words.length - 1];
             const options = last && typeof last === 'object' && !Array.isArray(last) ? words.pop() : {};
-            const flags = [];
+            const flags = [], missing = words.flat().findIndex(w => w == null);
+            if (missing >= 0) throw __named(new TypeError('word ' + (missing + 1) + ' of vane ' + words.flat().slice(0, missing).join(' ') + ' … is ' + words.flat()[missing]));
             for (const [k, v] of Object.entries(options)) {
-              if (v === false || v == null) continue;
+              if (v === undefined) throw __named(new TypeError('the option ' + k + ' is undefined'));
+              if (v === false || v === null) continue;
               flags.push((k.length === 1 ? '-' : '--') + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
               if (v !== true) flags.push(String(v));
             }
-            return __run(words.flat().map(String), flags);
+            return __try(() => __run(words.flat().map(String), flags));
           },
-          call: (method, params) => __call(method, params || {}),
+          call: (method, params) => __try(() => __call(method, params || {})),
           sleep: ms => __sleep(ms),
           goto: (url, options) => vane.run('browse', 'open', url, options || {}),
         };
         for (const c of \(json(browseCommands))) vane[c] = (...a) => vane.run('browse', c, ...a);
         for (const c of \(json(appCommands))) vane[c === 'run' ? 'command' : c] = (...a) => vane.run(c, ...a);
+        // `vane.browse.click(…)` and `vane.browse('click', …)`, as on the command line.
+        vane.browse = Object.assign((...a) => vane.run('browse', ...a), ...\(json(browseCommands)).map(c => ({[c]: vane[c]})), {open: vane.goto});
         const console = { log: (...a) => __print(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')) };
         console.error = console.log;
+        const print = console.log;
         """
 }

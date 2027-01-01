@@ -112,9 +112,12 @@ extension TabStore {
 
     /// Open a url in a new tab beside the current one. `focus` false leaves the user where
     /// they were, which is the whole point of ⌘-click.
-    package func openBeside(_ url: URL, focus: Bool) {
+    /// `asked`: the page with the link, which may be in a pane beside the current tab.
+    package func openBeside(_ url: URL, focus: Bool, for asked: Tab? = nil) {
         let opener = current
-        newTabBeside(opener, focus: focus).go(url)
+        let tab = newTabBeside(opener, focus: focus)
+        if let asked { tab.extensionParent = asked }
+        tab.go(url)
         if !focus {
             axAnnounce("Opened in a background tab.")
         }

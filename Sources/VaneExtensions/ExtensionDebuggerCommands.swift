@@ -680,14 +680,15 @@ extension ExtensionDebugger {
         switch type {
         case "mousePressed": kind = right ? .rightMouseDown : .leftMouseDown
         case "mouseReleased": kind = right ? .rightMouseUp : .leftMouseUp
-        case "mouseMoved": kind = held == 0 ? .mouseMoved : right ? .rightMouseDragged : .leftMouseDragged
+        // A drag with nothing held too: WebKit turns plain movement away while the page isn't active.
+        case "mouseMoved": kind = right ? .rightMouseDragged : .leftMouseDragged
         default: throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: type")
         }
         eventNumber += 1
         guard let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: flags,
                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: eventNumber,
-                                             clickCount: kind == .mouseMoved ? 0 : parameters["clickCount"] as? Int ?? 1,
+                                             clickCount: type == "mouseMoved" && held == 0 ? 0 : parameters["clickCount"] as? Int ?? 1,
                                              pressure: type == "mousePressed" || held != 0 ? 1 : 0) else {
             throw ExtensionDebuggerAPI.failure(-32000, "Unable to create the mouse event")
         }
@@ -703,9 +704,8 @@ extension ExtensionDebugger {
         case .leftMouseUp: web.mouseUp(with: event)
         case .rightMouseDown: web.rightMouseDown(with: event)
         case .rightMouseUp: web.rightMouseUp(with: event)
-        case .leftMouseDragged: web.mouseDragged(with: event)
         case .rightMouseDragged: web.rightMouseDragged(with: event)
-        default: web.mouseMoved(with: event)
+        default: web.mouseDragged(with: event)
         }
     }
 

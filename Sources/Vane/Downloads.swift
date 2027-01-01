@@ -1396,7 +1396,7 @@ extension Downloads {
 /// Chrome's rule for pages that start downloads on their own: one per click or key press,
 /// and a second before the next one asks. The answer holds for the rest of the page.
 /// A click or key counts for the page on screen in the window that got it, not for every tab.
-@MainActor enum AutoDownloads {
+@MainActor package enum AutoDownloads {
     package struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
     enum Decision { case allow, ask, wait, refuse }
     /// Stamped on every button press and key-down (see `note`): one stamp per click, shared
@@ -1409,14 +1409,22 @@ extension Downloads {
     /// The window `lastInput` went to.
     private static weak var lastInputWindow: NSWindow?
     /// Called from every window that hosts a page (browser, Peek, pop-up, call popout), so
-    /// a click in any of them counts as the user's.
-    static func note(_ event: NSEvent) {
+    /// a click in any of them counts as the user's. An agent's goes straight to the page, so
+    /// `PageDriver` notes it itself.
+    package static func note(_ event: NSEvent) {
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) {
             lastInput = event.timestamp
             lastInputWindow = event.window
             lastInputOpensElsewhere = event.type == .otherMouseDown
                 || event.type == .leftMouseDown && !event.modifierFlags.isDisjoint(with: [.command, .shift, .option])
         }
+    }
+
+    /// An agent's `reload`, `back` or `open`, which a person would have pressed a key for.
+    package static func note(commandIn window: NSWindow?) {
+        lastInput = ProcessInfo.processInfo.systemUptime
+        lastInputWindow = window
+        lastInputOpensElsewhere = false
     }
 
     /// The stamp a page's download counts against: the last click or key if it went to the
@@ -1462,6 +1470,9 @@ extension Downloads {
 
     /// Downloads a page started while its question was up, by tab. They get the same answer.
     private static var waiting: [Tab.ID: [Once]] = [:]
+    /// The question while it is up, by tab.
+    private static var asked: [Tab.ID: (alert: NSAlert, window: NSWindow)] = [:]
+    static func question(_ id: Tab.ID) -> (NSAlert, NSWindow)? { asked[id].map { ($0.alert, $0.window) } }
 
     /// Whose download it is: a pop-up that has shown no page of its own is its opener's doing,
     /// so what it fetches counts with the opener's.
@@ -1505,7 +1516,9 @@ extension Downloads {
             // Not clickable at once, so a page can't land the sheet under a click it asked for.
             SitePermissionPrompt.hold(alert.addButton(withTitle: "Allow"))
             // Clears the question even if AppKit drops the sheet without calling back.
+            Self.asked[tab.id] = (alert, window)
             let asked = Once { [weak tab, id = tab.id] yes in
+                Self.asked[id] = nil
                 tab?.autoDownloads?.asking = false
                 done(yes)
                 settle(id, yes)

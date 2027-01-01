@@ -85,11 +85,12 @@ import WebKit
         if shown.isEmpty { shown = await pdfText(of: web) ?? "" }
         return shown.count > text.count ? shown : text
     }
-    private nonisolated static let textLimit = 20_000
+    package nonisolated static let textLimit = 20_000
 
     /// WebKit draws a PDF without putting its words in the page, so they come from the file.
-    /// ponytail: the first 50 pages, no OCR; a scan or one that needs its password has no text here.
-    private static func pdfText(of web: WKWebView) async -> String? {
+    /// ponytail: no OCR; a scan or one that needs its password has no text here. At most `most`
+    /// characters, from one page for every 400 of them (the first 50 pages by default).
+    package static func pdfText(of web: WKWebView, most: Int = textLimit) async -> String? {
         let itself = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")   // as `PageSaving`
         guard web.responds(to: itself) else { return nil }
         let bytes: Data? = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
@@ -99,17 +100,17 @@ import WebKit
             web.perform(itself, with: unsafeBitCast(reply, to: AnyObject.self))
         }
         guard let bytes else { return nil }
-        return await Task.detached(priority: .userInitiated) { () -> String? in Self.pdfText(bytes) }.value
+        return await Task.detached(priority: .userInitiated) { () -> String? in Self.pdfText(bytes, most: most) }.value
     }
 
-    nonisolated static func pdfText(_ bytes: Data) -> String? {
+    nonisolated static func pdfText(_ bytes: Data, most: Int = textLimit) -> String? {
         guard bytes.prefix(1_024).range(of: Data("%PDF-".utf8)) != nil,
               let document = PDFDocument(data: bytes), !document.isLocked else { return nil }
         var text = ""
-        for index in 0..<min(document.pageCount, 50) where text.count < textLimit {
+        for index in 0..<min(document.pageCount, most / 400) where text.count < most {
             text += (document.page(at: index)?.string ?? "") + "\n"
         }
-        return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(textLimit))
+        return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(most))
     }
 
     private func update(_ change: (inout Turn) -> Void) {

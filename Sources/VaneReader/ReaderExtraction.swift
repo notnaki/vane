@@ -576,6 +576,12 @@ extension Reader {
       function blank(k) { return k.x === ' '; }
       function first(set) { return (set || '').trim().split(/,?\s/)[0]; }
       var BLOCKY = 'p,div,ul,ol,blockquote,pre,figure,h1,h2,h3,h4,h5,h6,table';
+      // Once for a table: looked for again at every cell, one of 40,000 rows held its page up for half a minute.
+      var heads = new WeakMap();
+      function headed(table) {
+        if (!heads.has(table)) { heads.set(table, !!table.querySelector('th,caption')); }
+        return heads.get(table);
+      }
       // Code marked up as an element for each line, with no line break in the text.
       function endsLine(n, last) {
         var next = n.nextSibling;
@@ -624,7 +630,7 @@ extension Reader {
         }
         // Layout tables retain prose without pretending their grid is article data.
         var table = /^(TABLE|THEAD|TBODY|TFOOT|TR|TH|TD)$/.test(tag) && n.closest('table');
-        var data = table && table.querySelector('th,caption');
+        var data = table && headed(table);
         // An empty cell still holds its column, and an empty part of a formula its place in it.
         var math = MATH.test(tag), cell = math || (data && (tag === 'TH' || tag === 'TD'));
         var name = n.getAttribute('id') || (tag === 'A' && n.getAttribute('name'));
