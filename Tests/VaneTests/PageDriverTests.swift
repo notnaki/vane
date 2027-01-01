@@ -100,8 +100,10 @@ import XCTest
     }
 
     func testABoxThatASlowPageLeavesAsItWasIsNotSaidToBeTicked() async throws {
-        let web = try await page("<input id=box type=checkbox style='width:40px;height:40px' onclick='const t = Date.now(); while (Date.now() - t < 1300); return false'>",
-                                 inWindow: true)
+        let web = try await page("""
+            <input id=box type=checkbox style='width:40px;height:40px' onclick='hold(1300); setTimeout(hold, 60, 700); return false'>
+            <script>function hold(ms) { const t = Date.now(); while (Date.now() - t < ms); }</script>
+            """, inWindow: true)
         do { try await PageDriver.check(css("#box"), true, web); XCTFail("said to be ticked") }
         catch let error as ControlError { XCTAssertEqual(error.code, "page_error") }
     }
