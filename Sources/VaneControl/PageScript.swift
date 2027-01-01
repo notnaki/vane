@@ -422,7 +422,11 @@ enum PageScript {
               const line = target.getClientRects()[0], y = line && line.top + line.height / 2;
               if (y < top || y > bottom) pane.scrollBy({top: y - (top + bottom) / 2, behavior: 'instant'});
             };
-            for (; at && at !== document.documentElement; at = up(at)) { const b = at.getBoundingClientRect(); show(at, b.top, b.bottom); }
+            for (; at && at !== document.documentElement; at = up(at)) {
+              const b = at.getBoundingClientRect();
+              show(at, b.top, b.bottom);
+              if (/fixed|absolute/.test(getComputedStyle(at).position)) break;   // a menu, which the list it is written in doesn't scroll
+            }
             show(window, 0, innerHeight);
           };
           // The first words of `el` that are in no control in it and not only for a screen reader. Not a

@@ -382,6 +382,21 @@ import XCTest
         XCTAssertEqual(state, "row0")
     }
 
+    /// A menu written inside a short list but shown below it is not brought in by scrolling the list,
+    /// which would close many a menu.
+    func testAClickInAMenuLeavesTheListUnderItAlone() async throws {
+        for place in ["position:fixed;top:200px;left:20px", "position:absolute;top:200px;left:20px"] {
+            try await open("""
+                <div id=list style="height:60px;width:300px;overflow:auto"><div style="height:900px">rows
+                <div style="\(place);width:200px;height:40px"><div role=row tabindex=0 id=row onclick="document.title='row'" style="display:flex;height:40px"><span style="width:60px">Mug</span><button style="width:120px">Delete</button></div></div></div></div>
+                <script>list.addEventListener('scroll', () => document.title = 'scrolled')</script>
+                """)
+            let text = try await run("click", ["selector": "#row"])
+            let state = try await page("document.title + list.scrollTop")
+            XCTAssertEqual(state, "row0", text)
+        }
+    }
+
     /// A component's button that shows the component's own words is the component.
     func testAClickOnAComponentPressesItsOwnButton() async throws {
         try await open("""
