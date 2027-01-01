@@ -56,12 +56,12 @@ import VaneTools
         },
         Method(name: "browse.back", summary: "", .acts) { r in
             let web = try web(r)
-            try toWeb(web.backForwardList.backItem, "before")
+            try toWeb((web as? LinkContextWebView)?.steps.target(back: true, in: web.backForwardList), "before")
             _ = web.goBack(); return nil
         },
         Method(name: "browse.forward", summary: "", .acts) { r in
             let web = try web(r)
-            try toWeb(web.backForwardList.forwardItem, "after")
+            try toWeb((web as? LinkContextWebView)?.steps.target(back: false, in: web.backForwardList), "after")
             _ = web.goForward(); return nil
         },
         Method(name: "browse.reload", summary: "", .acts) { r in

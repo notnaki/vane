@@ -10,13 +10,13 @@ import WebKit
     /// Dispatch before the first buffered frame is assigned: messages reach the
     /// page in order, so this reads the positions the lookahead is about to clamp.
     static func begin(_ web: WKWebView) {
-        web.evaluateJavaScript(beginSource, in: nil, in: PageResizeStyle.world) { _ in }
+        web.evaluateQuietly(beginSource, in: PageResizeStyle.world) { _ in }
     }
 
     /// The final viewport can still be in flight; the page keeps restoring for a
     /// moment after this, then forgets the drag.
     static func end(_ web: WKWebView) {
-        web.evaluateJavaScript("globalThis.__vaneResizeScroll?.end()", in: nil, in: PageResizeStyle.world) { _ in }
+        web.evaluateQuietly("globalThis.__vaneResizeScroll?.end()", in: PageResizeStyle.world) { _ in }
     }
 
     // ponytail: main frame, light DOM, and a walk for already-scrolled elements

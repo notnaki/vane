@@ -284,8 +284,8 @@ extension WKContentWorld {
 
     static func playback(_ tab: Tab, then: @escaping @MainActor (Playback?) -> Void) {
         guard tab.pictureInPicture, let web = tab.existingWeb, let frame = tab.pipFrame else { then(nil); return }
-        web.callAsyncJavaScript("return window.__vanePiPPlayback && window.__vanePiPPlayback();",
-                                arguments: [:], in: frame, in: world) { [weak tab] result in
+        web.callQuietly("return window.__vanePiPPlayback && window.__vanePiPPlayback();",
+                        arguments: [:], frame: frame, in: world) { [weak tab] result in
             guard let tab, tab.existingWeb === web, tab.pictureInPicture, tab.pipFrame === frame else { then(nil); return }
             if case .success(let body) = result { then(Playback(from: body)) }
             else { then(nil) }
@@ -483,8 +483,8 @@ extension WKContentWorld {
         guard tab.pictureInPicture else { run(autoCommand(enter: false), in: tab); return }
         guard let web = tab.existingWeb else { return }
         let frame = tab.pipFrame
-        web.evaluateJavaScript("window.__vanePiPAutoOwned && window.__vanePiPAutoOwned()",
-                               in: frame, in: world) { [weak tab] result in
+        web.evaluateQuietly("window.__vanePiPAutoOwned && window.__vanePiPAutoOwned()",
+                            frame: frame, in: world) { [weak tab] result in
             guard let tab, tab.existingWeb === web, tab.pipFrame === frame else { return }
             if case .success(let owned) = result, owned as? Bool == true {
                 // Restore WebKit's presentation hierarchy before dismissal, and retain

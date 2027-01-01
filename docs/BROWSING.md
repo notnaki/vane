@@ -59,6 +59,10 @@ you can drag it to move the window. The setting applies to every window.
 
 <img src="images/toolbar.webp" alt="The toolbar strip above the page with Back, Forward, Reload, and the address" width="720">
 
+**Back** and **Forward** (the buttons, ⌘[ and ⌘], or a two-finger swipe) follow Chrome's rule:
+every page you clicked through is one step, and pages a site added by itself, without a click or
+a key from you, are passed over so it can't trap you. The button's history menu lists them all.
+
 Little Vane keeps its own bar. To hide it until you point at the top edge, turn on
 **Settings → Links → Auto-hide toolbar in Little Vane**.
 

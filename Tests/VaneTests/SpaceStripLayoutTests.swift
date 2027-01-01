@@ -98,7 +98,7 @@ final class SpaceStripLayoutTests: XCTestCase {
             for width in [70, 220] {
                 let text = SpaceHeadingText(name: "Personal", count: count)
                     .frame(width: CGFloat(width), height: 32)
-                let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: text).cgImage))
+                let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: text).cpuImage))
                 func hasInk(_ columns: Range<Int>) -> Bool {
                     columns.contains { x in
                         (0..<pixels.pixelsHigh).contains { y in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 }

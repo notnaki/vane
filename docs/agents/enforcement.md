@@ -40,7 +40,7 @@ that needs time to pass (for example, to show that nothing happens).
 | Page | Checked | By |
 | --- | --- | --- |
 | [Modules](modules.md) | Layers and declared imports; `package` instead of `public`; `package final class`; every `install()` called; hooks in `…Hooks.swift`; display links and `TimelineView` only in `vane`; no cross-module optimization in `vane`; size budgets; no UI in `VaneCore`; source paths that exist | `check-rules.py`, `check-modules.py` |
-| [UI motion](ui-motion.md) | New `withAnimation` calls in the Mac app respect Reduce Motion and Battery Saver | `check-rules.py` |
+| [UI motion](ui-motion.md) | New `withAnimation` calls in the Mac app respect Reduce Motion and Battery Saver; every sheet, cover and pushed screen on iPhone has `motionPolicy()` | `check-rules.py` |
 | [Native fixtures](native-fixtures.md) | No new fixed sleeps in tests | `check-rules.py` |
 | [Documentation](docs.md) | Image format, size and alt text; diagram size; links; menu and settings paths match the app; removed labels leave the guides; new settings rows are in a guide | `check-rules.py` |
 | [Test apps](test-apps.md) | No stopping Vane by name (`killall`, `pkill`, `pgrep`, `quit app`) | `check-rules.py`, `agent-guard.py` |

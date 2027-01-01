@@ -78,7 +78,7 @@ import vane
                 do { try await Task.sleep(for: limit, clock: .suspending) } catch { return }
                 probe.finish(false)
             }
-            web.evaluateJavaScript("1") { _, _ in probe.finish(true) }
+            web.evaluateQuietly("1", in: .page) { _ in probe.finish(true) }
         }
     }
 

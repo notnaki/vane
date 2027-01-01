@@ -10,7 +10,6 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @Environment(Browser.self) private var browser
     @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var still
     @State private var settings = false
     @State private var noArticle = false
     @State private var mac = false
@@ -151,8 +150,6 @@ struct RootView: View {
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
-        // Reduce Motion: every change in here lands at once, whichever animation it asked for.
-        .transaction { if still { $0.animation = nil; $0.disablesAnimations = true } }
         // A page's keyboard covers the bar, as in Safari, instead of lifting the bar and squeezing
         // the page; WebKit scrolls the focused field into view itself. Only the search sheet rides it.
         .ignoresSafeArea(.keyboard)
@@ -211,14 +208,15 @@ struct RootView: View {
         }
         .blur(radius: Frost.shared.sheets > 0 ? 18 : 0)
         .animation(.easeOut(duration: 0.3), value: Frost.shared.sheets > 0)
-        .sheet(isPresented: $settings) { SettingsView().frostsBehind() }
-        .sheet(isPresented: $mac) { MacView().frostsBehind() }
-        .sheet(isPresented: $archive) { ArchiveView().frostsBehind() }
-        .sheet(isPresented: $themeDemo) { if let space { ThemeEditor(space: space) } }
-        .sheet(isPresented: $switcherDemo) { SpaceSwitcher() }
+        .motionPolicy()
+        .sheet(isPresented: $settings) { SettingsView().frostsBehind().motionPolicy() }
+        .sheet(isPresented: $mac) { MacView().frostsBehind().motionPolicy() }
+        .sheet(isPresented: $archive) { ArchiveView().frostsBehind().motionPolicy() }
+        .sheet(isPresented: $themeDemo) { if let space { ThemeEditor(space: space).motionPolicy() } }
+        .sheet(isPresented: $switcherDemo) { SpaceSwitcher().motionPolicy() }
         .alert("Reader isn't available for this page", isPresented: $noArticle) {}
         .modifier(PageTranslationHost())
-        .fullScreenCover(isPresented: $onboarding) { Onboarding { onboarded = true; onboarding = false } }
+        .fullScreenCover(isPresented: $onboarding) { Onboarding { onboarded = true; onboarding = false }.motionPolicy() }
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
@@ -378,7 +376,7 @@ struct BottomBar: View {
         .onChange(of: browser.externalOpen) { sharing = false }
         // The page being shared left the screen: closed itself, or its folder locked while Vane was away.
         .onChange(of: browser.selectedID) { sharing = false; MacBackupImport.share?.presentingViewController?.dismiss(animated: true) }
-        .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: browser.selected.map(shareItems) ?? [url]).presentationDetents([.medium, .large]) } }
+        .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: browser.selected.map(shareItems) ?? [url]).presentationDetents([.medium, .large]).motionPolicy() } }
     }
 
     /// Reading: just the site, small, down in the home-indicator strip. A tap brings the bar back.
@@ -763,8 +761,8 @@ struct TabSwitcher: View {
             }
         }
         .onChange(of: browser.externalOpen) { switching = false; theming = false }
-        .sheet(isPresented: $switching) { SpaceSwitcher() }
-        .sheet(isPresented: $theming) { if let space { ThemeEditor(space: space) } }
+        .sheet(isPresented: $switching) { SpaceSwitcher().motionPolicy() }
+        .sheet(isPresented: $theming) { if let space { ThemeEditor(space: space).motionPolicy() } }
         .alert("Rename", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField(naming?.url.host() ?? "Name", text: $name)
             Button("Rename") { if let naming { library.setCustomName(naming.id, to: name) } }
@@ -1143,6 +1141,7 @@ struct SearchSheet: View {
                     Button { scanning = false } label: { Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44) }
                         .buttonStyle(.glass).padding(20).accessibilityLabel("Close")
                 }
+                .motionPolicy()
             }
             ScrollViewReader { list in
                 ScrollView {
@@ -1352,7 +1351,7 @@ struct MacView: View {
         NavigationStack {
             List {
                 if !library.bookmarks(profile: profile).isEmpty {
-                    NavigationLink { BookmarksView(onOpen: { dismiss() }) } label: { Label("Bookmarks", systemImage: "book") }
+                    NavigationLink { BookmarksView(onOpen: { dismiss() }).motionPolicy() } label: { Label("Bookmarks", systemImage: "book") }
                 }
                 ForEach(library.remoteTabs, id: \.device) { group in
                     Section(group.device) {
@@ -1806,7 +1805,7 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink {
-                        Form { AppIconPicker(current: $appIcon) }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
+                        Form { AppIconPicker(current: $appIcon) }.navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline).motionPolicy()
                     } label: {
                         LabeledContent {
                             Text(AppIconPicker.icons.first { $0.name == appIcon }?.title ?? "Vane")
@@ -1845,7 +1844,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    NavigationLink { HistoryView(onOpen: { dismiss() }) } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
+                    NavigationLink { HistoryView(onOpen: { dismiss() }).motionPolicy() } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
                     Button(role: .destructive) { confirmClear = true } label: { Self.row("Clear History and Website Data", "trash.fill", .red) }
                 }
                 Section {

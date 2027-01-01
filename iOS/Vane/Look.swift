@@ -328,8 +328,18 @@ struct PressFill: ButtonStyle {
     var sheets = 0
 }
 extension View {
+    /// Reduce Motion: every change in here lands at once, whichever animation it asked for.
+    /// The root's doesn't reach a sheet, a cover or a screen pushed in a `NavigationStack`: each needs its own.
+    func motionPolicy() -> some View { modifier(MotionPolicy()) }
     func frostsBehind() -> some View {
         onAppear { Frost.shared.sheets += 1 }.onDisappear { Frost.shared.sheets = max(0, Frost.shared.sheets - 1) }
+    }
+}
+
+private struct MotionPolicy: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        content.transaction { if still { $0.animation = nil; $0.disablesAnimations = true } }
     }
 }
 

@@ -19,7 +19,7 @@ import WebKit
     @discardableResult static func prepare(_ web: WKWebView, nextSize: NSSize? = nil, completion: (() -> Void)? = nil) -> UUID? {
         guard let viewport = viewportSize(nextSize ?? web.bounds.size, insets: web.safeAreaInsets, zoom: web.pageZoom) else { return nil }
         let preparation = UUID()
-        web.evaluateJavaScript(source + "(\(Double(viewport.width)), \(Double(viewport.height)), '\(preparation.uuidString)')", in: nil, in: world) { _ in
+        web.evaluateQuietly(source + "(\(Double(viewport.width)), \(Double(viewport.height)), '\(preparation.uuidString)')", in: world) { _ in
             completion?()
         }
         return preparation
@@ -35,14 +35,14 @@ import WebKit
 
     static func finish(_ web: WKWebView, matching preparation: UUID?) {
         let expected = preparation.map { "'\($0.uuidString)'" } ?? "null"
-        web.evaluateJavaScript("""
+        web.evaluateQuietly("""
         (() => { const state = globalThis.__vaneResizeStyle;
           const expected = \(expected);
           if (state?.active && (expected === null || state.preparation === expected)) {
             state.sheet.disabled = true; state.active = false;
           }
         })()
-        """, in: nil, in: world) { _ in }
+        """, in: world) { _ in }
     }
 
     private static let source = """

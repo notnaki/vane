@@ -15,7 +15,7 @@ import XCTest
             .environment(\.popoverScheme, browser)
             .environment(\.colorScheme, browser == .light ? .dark : .light)
             .background(browser == .light ? Color.black : Color.white)
-            let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: sample).cgImage))
+            let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: sample).cpuImage))
             let ink = try XCTUnwrap(pixels.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)).redComponent
             let surface = try XCTUnwrap(pixels.colorAt(x: 15, y: 5)?.usingColorSpace(.sRGB)).redComponent
             XCTAssertGreaterThan(browser == .light ? surface - ink : ink - surface, 0.6)
