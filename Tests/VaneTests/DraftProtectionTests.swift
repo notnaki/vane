@@ -122,7 +122,8 @@ import XCTest
         store.sharingReady = false
         let tab = try await fixture("<title>Draft fixture</title><textarea id=field></textarea>", isPrivate: false, profileID: profile)
         store.tabs = [tab]; store.current = nil
-        tab.lastActive = .distantPast
+        // Not the distant past: the app's own sweep, once a minute here too, would archive it mid-test.
+        tab.lastActive = .now - 60
         let previous = Prefs.suspendTabs
         Prefs.suspendTabs = true
         addTeardownBlock { @MainActor in
